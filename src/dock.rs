@@ -558,62 +558,74 @@ fn render_dock(buf: &mut Buffer, rect: Rect, data: &DockData, now: i64) {
         );
         return;
     };
-    let left_w = (body.width / 3).clamp(24, 48).min(body.width);
-    let right_x = body.x + left_w + 1;
-    let right_w = body.right().saturating_sub(right_x);
+    // Three columns: the model, then the sessions and their replies, then GPU and memory with
+    // the load history filling the rest of its column. A narrow dock folds the last into the
+    // first and leaves the history out.
+    let model_w = 34.min(body.width);
+    let wide = body.width >= 110;
+    let gpu_w = if wide {
+        (body.width / 4).clamp(30, 64)
+    } else {
+        0
+    };
+    let mid_x = body.x + model_w + 1;
+    let gpu_x = body.right().saturating_sub(gpu_w);
+    let mid_w = gpu_x.saturating_sub(mid_x + u16::from(wide));
 
     let mut left = model_lines(snap);
-    left.extend(gpu_lines(snap, usize::from(left_w).saturating_sub(1)));
-    // A short history strip: enough to see load come and go without filling the column.
-    let spark_rows = usize::from(body.height)
-        .saturating_sub(left.len() + 1)
-        .min(3);
+    if !wide {
+        left.extend(gpu_lines(snap, usize::from(model_w).saturating_sub(1)));
+    }
     for (i, line) in left.iter().take(usize::from(body.height)).enumerate() {
         put(
             buf,
             body.x + 1,
             body.y + i as u16,
-            left_w.saturating_sub(1),
+            model_w.saturating_sub(1),
             line,
         );
     }
-    if spark_rows > 0 {
-        let rows = sparkline(
-            &data.gpu_history,
-            usize::from(left_w).saturating_sub(1),
-            spark_rows,
-        );
-        let top = body.y + (usize::from(body.height) - rows.len()) as u16;
-        for (i, line) in rows.iter().enumerate() {
-            put(
-                buf,
-                body.x + 1,
-                top + i as u16,
-                left_w.saturating_sub(1),
-                line,
-            );
+    let rule = |buf: &mut Buffer, x: u16| {
+        for y in body.y..body.bottom() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol("│").set_style(fg(BORDER));
+            }
+        }
+    };
+    rule(buf, body.x + model_w);
+
+    if wide {
+        rule(buf, gpu_x - 1);
+        let inner = gpu_w.saturating_sub(1);
+        let lines = gpu_lines(snap, usize::from(inner));
+        for (i, line) in lines.iter().take(usize::from(body.height)).enumerate() {
+            put(buf, gpu_x + 1, body.y + i as u16, inner, line);
+        }
+        let chart_rows = usize::from(body.height).saturating_sub(lines.len() + 1);
+        if chart_rows > 0 {
+            let rows = sparkline(&data.gpu_history, usize::from(inner), chart_rows);
+            let top = body.bottom() - rows.len() as u16;
+            for (i, line) in rows.iter().enumerate() {
+                put(buf, gpu_x + 1, top + i as u16, inner, line);
+            }
         }
     }
-    for y in body.y..body.bottom() {
-        if let Some(cell) = buf.cell_mut((body.x + left_w, y)) {
-            cell.set_symbol("│").set_style(fg(BORDER));
-        }
-    }
-    if right_w < 10 {
+
+    if mid_w < 10 {
         return;
     }
-    let mut right = now_lines(snap, now, usize::from(right_w));
-    let room = usize::from(body.height).saturating_sub(right.len() + 1);
+    let mut mid = now_lines(snap, now, usize::from(mid_w));
+    let room = usize::from(body.height).saturating_sub(mid.len() + 1);
     if room >= 2 {
-        right.push(Vec::new());
-        right.extend(replies_lines(snap, usize::from(right_w), room));
+        mid.push(Vec::new());
+        mid.extend(replies_lines(snap, usize::from(mid_w), room));
     }
-    for (i, line) in right.iter().take(usize::from(body.height)).enumerate() {
+    for (i, line) in mid.iter().take(usize::from(body.height)).enumerate() {
         put(
             buf,
-            right_x + 1,
+            mid_x + 1,
             body.y + i as u16,
-            right_w.saturating_sub(1),
+            mid_w.saturating_sub(1),
             line,
         );
     }
@@ -1157,7 +1169,7 @@ mod tests {
             ..DockData::default()
         };
         data.gpu_history = (0..80).map(|i| ((i * 7) % 100) as f32).collect();
-        let rect = Rect::new(0, 0, 150, 12);
+        let rect = Rect::new(0, 0, 200, 12);
         let mut buf = Buffer::empty(rect);
         render_dock(&mut buf, rect, &data, now_ms());
         for y in 0..rect.height {
