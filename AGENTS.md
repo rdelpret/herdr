@@ -2,6 +2,10 @@
 
 Terminal based agent runtime for coding agents.
 
+> **This is rdelpret's fork** (branch `tab-colors`). Read `FORK.md` first: the patches, the
+> quiet-blink plugin and config in `local/`, how to build, test and swap in a new build
+> without restarting, and how to take an upstream release. Never run `herdr update` here.
+
 ## Scope and Audience
 
 These instructions are layered.
