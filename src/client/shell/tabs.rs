@@ -106,12 +106,12 @@ pub(crate) fn render_tab_bar(
             let fg = tab_token_color(snapshot, &tab.tab_id, TAB_FG_TOKEN)
                 .unwrap_or_else(|| panel_contrast_fg(palette));
             if tab.focused {
-                // The focused tab keeps the bar's dark text whatever the state colors say.
+                // The focused tab takes `tab_focus_bg` and `tab_focus_fg` when set; without a
+                // focus text color it keeps the bar's dark text, which reads on any light tab.
                 let bg = tab_token_color(snapshot, &tab.tab_id, TAB_FOCUS_BG_TOKEN).unwrap_or(bg);
-                Style::default()
-                    .fg(panel_contrast_fg(palette))
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD)
+                let fg = tab_token_color(snapshot, &tab.tab_id, TAB_FOCUS_FG_TOKEN)
+                    .unwrap_or_else(|| panel_contrast_fg(palette));
+                Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(fg).bg(bg)
             }
@@ -138,8 +138,11 @@ pub(crate) fn render_tab_bar(
             right_padding = padding.saturating_sub(left) as usize,
         );
         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
-        // The prefix takes its own color (`tab_prefix_fg`) off the focused tab.
-        if !tab.focused && tab_prefix(snapshot, &tab.tab_id).is_some() {
+        // The prefix takes its own color (`tab_prefix_fg`), on the focused tab too unless it
+        // has no focus text color of its own (then the prefix matches its dark text).
+        let prefix_colored =
+            !tab.focused || tab_token_color(snapshot, &tab.tab_id, TAB_FOCUS_FG_TOKEN).is_some();
+        if prefix_colored && tab_prefix(snapshot, &tab.tab_id).is_some() {
             if let Some(color) = tab_token_color(snapshot, &tab.tab_id, TAB_PREFIX_FG_TOKEN) {
                 if let Some(cell) = buffer.cell_mut((rect.x + left, rect.y)) {
                     if left < rect.width {
@@ -400,6 +403,7 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
 const TAB_BG_TOKEN: &str = "tab_bg";
 const TAB_FG_TOKEN: &str = "tab_fg";
 const TAB_FOCUS_BG_TOKEN: &str = "tab_focus_bg";
+const TAB_FOCUS_FG_TOKEN: &str = "tab_focus_fg";
 /// A pane metadata token drawn before its tab's name (a spinner frame, say), and its color.
 const TAB_PREFIX_TOKEN: &str = "tab_prefix";
 const TAB_PREFIX_FG_TOKEN: &str = "tab_prefix_fg";
