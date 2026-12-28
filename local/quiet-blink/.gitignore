@@ -1,0 +1,5 @@
+blink.log
+blink.pid
+snoozed.json
+snoozed.json.tmp
+__pycache__/

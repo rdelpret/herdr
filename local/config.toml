@@ -1,0 +1,63 @@
+onboarding = false
+
+[ui]
+# The local model dashboard (lltop) in a strip under every tab; drag its top border to resize.
+dock = true
+
+# Claude agents and spaces draw their own state circle ($dot, from the local.quiet-blink
+# plugin) in place of state_icon: solid blue when quiet, a pink braille ring, blinking red when blocked
+# while active. The value carries the color as trailing zero-width spaces, which the rules
+# below tell apart. The plugin also sorts agents into active, then quiet ($group).
+[ui.sidebar.agents]
+# Our herdr build groups agents under these headers by their section token (quiet-blink sets
+# it); drag an idle agent onto snoozed to quiet it until it next does something.
+sections = ["idle", "active", "snoozed"]
+
+[ui.sidebar.agents.rows_by_agent]
+claude = [
+  [
+    { token = "$dot", fg = "#e8a0bf", bold = true, rules = [
+      { equals = "●", fg = "#61afef", bold = false },
+      { equals = "●​​​", fg = "#7f848e", bold = false },
+      { starts_with = "​", fg = "#e06c75" },
+      { starts_with = "‌", fg = "#6b3a40" },
+      { starts_with = "⁠", fg = "#f4b8d0" },
+    ] },
+    "machine", "workspace", "tab",
+  ],
+  ["agent"],
+]
+opencode = [
+  [
+    { token = "$dot", fg = "#e8a0bf", bold = true, rules = [
+      { equals = "●", fg = "#61afef", bold = false },
+      { equals = "●​​​", fg = "#7f848e", bold = false },
+      { starts_with = "​", fg = "#e06c75" },
+      { starts_with = "‌", fg = "#6b3a40" },
+      { starts_with = "⁠", fg = "#f4b8d0" },
+    ] },
+    "machine", "workspace", "tab",
+  ],
+  ["agent"],
+]
+
+[ui.sidebar.spaces]
+rows = [
+  [
+    { token = "$dot", fg = "#e8a0bf", bold = true, rules = [
+      { equals = "●", fg = "#61afef", bold = false },
+      { equals = "●​​​", fg = "#7f848e", bold = false },
+      { starts_with = "​", fg = "#e06c75" },
+      { starts_with = "‌", fg = "#6b3a40" },
+      { starts_with = "⁠", fg = "#f4b8d0" },
+    ] },
+    "workspace",
+  ],
+  ["branch", "git_status"],
+]
+
+# Two or three shades darker than the panes: the sidebar, and the dock, which takes this too.
+[theme.custom]
+sidebar_bg = "#1e2127"
+# The sidebar's rules and dividers, lifted so they still show on the darker panels.
+surface_dim = "#3a3f4b"

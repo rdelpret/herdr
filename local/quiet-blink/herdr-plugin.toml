@@ -1,0 +1,9 @@
+id = "local.quiet-blink"
+name = "Quiet blink"
+version = "0.2.0"
+min_herdr_version = "0.9.0"
+description = "Splits Claude agents into active (blinking) and quiet (solid green)"
+platforms = ["macos"]
+
+[[startup]]
+command = ["bash", "start.sh"]
