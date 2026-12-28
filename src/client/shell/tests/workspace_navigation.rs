@@ -1026,3 +1026,15 @@ fn kitty_ctrl_bracket_cancels_a_blocked_foreign_preview() {
     assert_ne!(state.mode, ClientShellMode::Navigate);
     assert!(state.navigate_workspace_id.is_none());
 }
+
+#[test]
+fn a_space_marked_hidden_leaves_the_list_unless_focused() {
+    let mut projected = workspaces(3);
+    projected.workspaces[1].tokens = vec![("hidden".into(), "1".into())];
+    projected.workspaces[0].tokens = vec![("hidden".into(), "1".into())]; // focused: stays
+    let shown = render::workspace_entries(&projected, &HashSet::new())
+        .into_iter()
+        .map(|entry| entry.index)
+        .collect::<Vec<_>>();
+    assert_eq!(shown, vec![0, 2]);
+}

@@ -552,8 +552,21 @@ pub(crate) fn workspace_entries(
             });
         }
     }
+    // A space a reporter marks with a non-empty `hidden` metadata token is left out of the list
+    // (and so out of navigation), unless it is the one focused.
+    entries.retain(|entry| {
+        let workspace = &snapshot.workspaces[entry.index];
+        workspace.focused
+            || !workspace
+                .tokens
+                .iter()
+                .any(|(name, value)| name == HIDDEN_WORKSPACE_TOKEN && !value.trim().is_empty())
+    });
     entries
 }
+
+/// The workspace metadata token that hides a space from the sidebar's list.
+const HIDDEN_WORKSPACE_TOKEN: &str = "hidden";
 
 fn parent_group_key(snapshot: &ClientShellSnapshot, index: usize) -> Option<String> {
     let workspace = snapshot.workspaces.get(index)?;
