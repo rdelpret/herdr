@@ -100,7 +100,17 @@ pub(crate) fn render_tab_bar(
             break;
         }
         let rect = Rect::new(x, area.y, width, 1);
-        let style = if tab.focused {
+        let style = if let Some(bg) = tab_token_color(snapshot, &tab.tab_id, TAB_BG_TOKEN) {
+            // A pane in this tab colored it (pane metadata token `tab_bg`, optional `tab_fg`).
+            let fg = tab_token_color(snapshot, &tab.tab_id, TAB_FG_TOKEN)
+                .unwrap_or_else(|| panel_contrast_fg(palette));
+            let base = Style::default().fg(fg).bg(bg);
+            if tab.focused {
+                base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            } else {
+                base
+            }
+        } else if tab.focused {
             let base = Style::default()
                 .fg(panel_contrast_fg(palette))
                 .bg(palette.accent);
@@ -371,6 +381,25 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
+/// Pane metadata tokens that color the tab holding the pane: `#rgb` or `#rrggbb`.
+const TAB_BG_TOKEN: &str = "tab_bg";
+const TAB_FG_TOKEN: &str = "tab_fg";
+
+/// The color the first agent pane in `tab_id` reports under `token`, if it is a hex color.
+fn tab_token_color(
+    snapshot: &ClientShellSnapshot,
+    tab_id: &str,
+    token: &str,
+) -> Option<ratatui::style::Color> {
+    snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.tab_id == tab_id)
+        .flat_map(|agent| agent.tokens.iter())
+        .find(|(name, value)| name == token && value.trim_start().starts_with('#'))
+        .map(|(_, value)| crate::config::parse_color(value))
+}
+
 fn tab_label(tab: &ClientShellTab) -> String {
     if tab.zoomed {
         format!("{} Z", tab.label)
@@ -381,7 +410,53 @@ fn tab_label(tab: &ClientShellTab) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::max_tab_scroll;
+    use super::{max_tab_scroll, tab_token_color, TAB_BG_TOKEN, TAB_FG_TOKEN};
+    use crate::client::shell::tests::snapshot;
+    use crate::protocol::ClientShellAgent;
+    use ratatui::style::Color;
+
+    fn agent(tab_id: &str, tokens: &[(&str, &str)]) -> ClientShellAgent {
+        ClientShellAgent {
+            pane_id: format!("{tab_id}_pane"),
+            workspace_id: "w1".into(),
+            tab_id: tab_id.into(),
+            name: None,
+            display_agent: None,
+            agent: Some("claude".into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: crate::api::schema::AgentStatus::Idle,
+            state_change_seq: 0,
+            state_labels: Vec::new(),
+            tokens: tokens
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            focused: false,
+        }
+    }
+
+    #[test]
+    fn a_pane_token_colors_its_own_tab_only() {
+        let mut snap = snapshot();
+        snap.agents = vec![
+            agent("t1", &[("dot", "x"), ("tab_bg", "#98c379")]),
+            agent("t2", &[("tab_bg", "green"), ("tab_fg", "#123")]),
+        ];
+        assert_eq!(
+            tab_token_color(&snap, "t1", TAB_BG_TOKEN),
+            Some(Color::Rgb(0x98, 0xc3, 0x79))
+        );
+        assert_eq!(tab_token_color(&snap, "t1", TAB_FG_TOKEN), None);
+        // Only hex colors count, so a stray token value never paints a tab.
+        assert_eq!(tab_token_color(&snap, "t2", TAB_BG_TOKEN), None);
+        assert_eq!(
+            tab_token_color(&snap, "t2", TAB_FG_TOKEN),
+            Some(Color::Rgb(0x11, 0x22, 0x33))
+        );
+        assert_eq!(tab_token_color(&snap, "t3", TAB_BG_TOKEN), None);
+    }
 
     #[test]
     fn trailing_scroll_limit_accounts_for_full_widths_and_separators() {
