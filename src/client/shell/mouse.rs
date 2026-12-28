@@ -21,6 +21,22 @@ impl ClientShellState {
         }
     }
 
+    /// Moves the sidebar terminal's divider to `row` (fork): its share of the sidebar is what
+    /// lies below.
+    fn set_sidebar_terminal_from_row(&mut self, row: u16, outcome: &mut ClientShellInput) {
+        let track = self.hits.sidebar_divider;
+        if track.height == 0 {
+            return;
+        }
+        let below = track.bottom().saturating_sub(row.saturating_add(1));
+        let ratio = (f32::from(below) / f32::from(track.height)).clamp(0.1, 0.8);
+        if (self.sidebar_terminal_split - ratio).abs() > f32::EPSILON {
+            self.sidebar_terminal_split = ratio;
+            self.sidebar_terminal_split_manual = true;
+            outcome.repaint = true;
+        }
+    }
+
     fn set_sidebar_section_from_row(&mut self, row: u16, outcome: &mut ClientShellInput) {
         let divider = self.hits.sidebar_divider;
         if divider.height == 0 {
@@ -922,6 +938,56 @@ impl ClientShellState {
         if self.popup_pending {
             return;
         }
+        // The sidebar terminal (fork): its divider drags; a click in it gives it the keyboard
+        // and the mouse goes to its program like a pane's; a click anywhere else takes the
+        // keyboard back.
+        if self.chrome_drag.is_none() {
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && super::contains(self.hits.sidebar_terminal_divider, point)
+            {
+                self.chrome_drag = Some(ClientChromeDrag::SidebarTerminal);
+                self.set_sidebar_terminal_from_row(mouse.row, outcome);
+                return;
+            }
+            if let Some(hit) = self.hits.sidebar_terminal.clone() {
+                if super::contains(hit.inner_rect, point) {
+                    match mouse.kind {
+                        MouseEventKind::Down(button) => {
+                            if !self.sidebar_terminal_focused {
+                                self.sidebar_terminal_focused = true;
+                                outcome.repaint = true;
+                            }
+                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                            if hit.mouse_reporting {
+                                self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
+                                    last_position: self.pane_mouse_position(&hit, mouse),
+                                    hit,
+                                    button,
+                                    stripped_modifiers: crossterm::event::KeyModifiers::empty(),
+                                    last_event: mouse,
+                                });
+                            }
+                        }
+                        MouseEventKind::Moved if hit.mouse_reporting => {
+                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                        }
+                        MouseEventKind::ScrollUp
+                        | MouseEventKind::ScrollDown
+                        | MouseEventKind::ScrollLeft
+                        | MouseEventKind::ScrollRight => {
+                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                        }
+                        MouseEventKind::Up(_) | MouseEventKind::Drag(_) | MouseEventKind::Moved => {
+                        }
+                    }
+                    return;
+                }
+                if matches!(mouse.kind, MouseEventKind::Down(_)) && self.sidebar_terminal_focused {
+                    self.sidebar_terminal_focused = false;
+                    outcome.repaint = true;
+                }
+            }
+        }
         if let Some(hit) = self.hits.popup.clone() {
             if super::contains(hit.inner_rect, point) {
                 match mouse.kind {
@@ -1037,6 +1103,10 @@ impl ClientShellState {
                 }
                 Some(ClientChromeDrag::SidebarSection) => {
                     self.set_sidebar_section_from_row(mouse.row, outcome);
+                    return;
+                }
+                Some(ClientChromeDrag::SidebarTerminal) => {
+                    self.set_sidebar_terminal_from_row(mouse.row, outcome);
                     return;
                 }
                 Some(ClientChromeDrag::WorkspaceScrollbar { grab_row_offset }) => {
@@ -1423,7 +1493,9 @@ impl ClientShellState {
                             );
                         }
                     }
-                    ClientChromeDrag::SidebarWidth | ClientChromeDrag::SidebarSection => {
+                    ClientChromeDrag::SidebarWidth
+                    | ClientChromeDrag::SidebarSection
+                    | ClientChromeDrag::SidebarTerminal => {
                         self.persist_chrome_preferences(outcome);
                     }
                     ClientChromeDrag::WorkspaceScrollbar { .. }

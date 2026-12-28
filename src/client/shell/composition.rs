@@ -78,6 +78,7 @@ impl ClientShellState {
             dragged_workspace_id: None,
             workspace_drop_indicator_row: None,
             agent_drop_section: None,
+            sidebar_terminal_rows: 0,
         };
         if let Some(snapshot) = local_snapshot {
             render::render_sidebar(
@@ -148,6 +149,53 @@ impl ClientShellState {
         FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[])
     }
 
+    /// Where the sidebar terminal goes (fork): the divider row and the content below it at the
+    /// bottom of the sidebar, its share of the height set by dragging the divider. None when
+    /// no program is configured, the sidebar is collapsed, or it is too small.
+    fn sidebar_terminal_layout(&self, sidebar: Rect) -> Option<(Rect, Rect)> {
+        if !self.config.sidebar_terminal
+            || self.sidebar_collapsed
+            || sidebar.width < 12
+            || sidebar.height < 16
+        {
+            return None;
+        }
+        let rows = ((f32::from(sidebar.height) * self.sidebar_terminal_split).round() as u16)
+            .clamp(4, sidebar.height - 10);
+        // The sidebar's last column is its resize divider.
+        let width = sidebar.width.saturating_sub(1);
+        let content = Rect::new(sidebar.x, sidebar.bottom() - rows, width, rows);
+        let divider = Rect::new(sidebar.x, content.y - 1, width, 1);
+        Some((divider, content))
+    }
+
+    /// The divider above the sidebar terminal, lit while it has the keyboard, and a note
+    /// while its program starts.
+    fn render_sidebar_terminal_chrome(&self, buffer: &mut Buffer, divider: Rect, content: Rect) {
+        let palette = &self.config.palette;
+        let line = ratatui::style::Style::default().fg(if self.sidebar_terminal_focused {
+            palette.accent
+        } else {
+            palette.surface_dim
+        });
+        buffer.set_stringn(
+            divider.x,
+            divider.y,
+            "─".repeat(usize::from(divider.width)),
+            usize::from(divider.width),
+            line,
+        );
+        if self.sidebar_terminal_surface.is_none() {
+            buffer.set_stringn(
+                content.x + 1,
+                content.y,
+                "starting…",
+                usize::from(content.width.saturating_sub(1)),
+                ratatui::style::Style::default().fg(palette.overlay0),
+            );
+        }
+    }
+
     pub(crate) fn compose(
         &mut self,
         cols: u16,
@@ -187,6 +235,9 @@ impl ClientShellState {
             return None;
         }
         let layout = self.layout(cols, rows);
+        let sidebar_terminal = self.sidebar_terminal_layout(layout.sidebar);
+        self.sidebar_terminal_size =
+            sidebar_terminal.map(|(_, content)| (content.width, content.height));
         if self.last_tab_bar_width != Some(layout.tab_bar.width) {
             self.last_tab_bar_width = Some(layout.tab_bar.width);
             self.reveal_focused_tab = true;
@@ -238,6 +289,8 @@ impl ClientShellState {
                     Some(ClientChromeDrag::AgentRow { target, .. }) => target.as_deref(),
                     _ => None,
                 },
+                sidebar_terminal_rows: sidebar_terminal
+                    .map_or(0, |(_, content)| content.height + 1),
             },
         );
         self.hits.panes = surface
@@ -343,6 +396,12 @@ impl ClientShellState {
             self.hits.tab_scroll_left = Rect::default();
             self.hits.tab_scroll_right = Rect::default();
         }
+        self.hits.sidebar_terminal = None;
+        self.hits.sidebar_terminal_divider = Rect::default();
+        if let Some((divider, content)) = sidebar_terminal {
+            self.hits.sidebar_terminal_divider = divider;
+            self.render_sidebar_terminal_chrome(&mut buffer, divider, content);
+        }
         let mut frame = FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
         let mode_bar_cells = mode_bar.map(|bar| {
             let start = usize::from(bar.y) * usize::from(frame.width) + usize::from(bar.x);
@@ -350,6 +409,28 @@ impl ClientShellState {
         });
         blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
+        if let (Some((_, content)), Some(sidebar)) =
+            (sidebar_terminal, self.sidebar_terminal_surface.as_ref())
+        {
+            // The sidebar terminal's cursor shows only while it has the keyboard.
+            let pane_cursor = frame.cursor.clone();
+            blit_pane_surface(&mut frame, &sidebar.frame, content);
+            if !self.sidebar_terminal_focused {
+                frame.cursor = pane_cursor;
+            }
+            self.hits.sidebar_terminal = Some(PaneHit {
+                rect: content,
+                inner_rect: content,
+                scrollbar_rect: None,
+                scroll: None,
+                pane_id: sidebar.terminal_id.clone(),
+                popup: true,
+                mouse_reporting: sidebar.mouse_reporting,
+                sgr_pixel_mouse: sidebar.sgr_pixel_mouse,
+                pixel_width: sidebar.pixel_width,
+                pixel_height: sidebar.pixel_height,
+            });
+        }
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
         let has_selection = self
             .selection

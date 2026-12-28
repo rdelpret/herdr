@@ -36,6 +36,24 @@ impl HeadlessServer {
             return false;
         }
         let surface_active = client.shell_surface_active;
+        // The sidebar terminal's size and focus (fork), answered at once like the surface
+        // lease: a drag of its divider reports often.
+        if let api::schema::Method::ClientShellSidebarTerminalSet(params) = &request.method {
+            let (cols, rows, focused) = (params.cols, params.rows, params.focused);
+            if let Some(client) = self.clients.get_mut(&client_id) {
+                client.sidebar_terminal_focused = focused;
+            }
+            self.app.report_sidebar_terminal_size(cols, rows);
+            self.send_to_client(
+                client_id,
+                crate::server::client_commands::success_message_with_result(
+                    boot_id,
+                    request_id,
+                    api::schema::ResponseResult::Ok {},
+                ),
+            );
+            return true;
+        }
         if let api::schema::Method::ClientShellSurfaceSet(params) = &request.method {
             let Some((changed, projection_revision)) =
                 self.set_client_shell_surface_active(client_id, params.active)

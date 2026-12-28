@@ -980,6 +980,9 @@ pub struct UiConfig {
     pub pane_gaps: bool,
     /// Show the dock, the local model dashboard under every tab's panes. Default: false.
     pub dock: bool,
+    /// The program (argv) shell clients run in a pane at the bottom of their sidebar, always
+    /// on and restarted when it exits. Empty: no sidebar terminal. Default: empty.
+    pub sidebar_terminal: Vec<String>,
     /// Show agent labels in split pane borders when no manual pane label is set. Default: false.
     pub show_agent_labels_on_pane_borders: bool,
     /// Hide the tab row when the workspace has one tab. Default: false.
@@ -1220,6 +1223,7 @@ impl Default for UiConfig {
             pane_scrollbars: true,
             pane_gaps: true,
             dock: false,
+            sidebar_terminal: Vec::new(),
             show_agent_labels_on_pane_borders: false,
             hide_tab_bar_when_single_tab: false,
             tab_bar_position: TabBarPositionConfig::Top,

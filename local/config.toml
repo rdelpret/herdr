@@ -3,6 +3,8 @@ onboarding = false
 [ui]
 # The local model dashboard (lltop) in a strip under every tab; drag its top border to resize.
 dock = true
+# Always-on app in a pane at the bottom of the sidebar (our herdr build): Sample Digger.
+sidebar_terminal = ["/Users/rdelprete/github.com/rdelpret/crate/bin/crate"]
 
 # Claude agents and spaces draw their own state circle ($dot, from the local.quiet-blink
 # plugin) in place of state_icon: solid blue when quiet, a pink braille ring, blinking red when blocked

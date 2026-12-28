@@ -514,6 +514,29 @@ pub(super) fn render_pane_surface(
     })
 }
 
+/// The sidebar terminal's surface at its reported size (fork), or none when it is not running.
+pub(super) fn render_sidebar_terminal_surface(
+    app: &app::App,
+) -> Option<protocol::ClientShellPopupSurface> {
+    let sidebar = app.state.sidebar_terminal.as_ref()?;
+    let runtime = app.terminal_runtimes.get(&sidebar.terminal_id)?;
+    let content_area = Rect::new(0, 0, sidebar.cols, sidebar.rows);
+    let (buffer, cursor) =
+        crate::server::render_stream::render_terminal_virtual(runtime, content_area);
+    let hyperlinks = runtime.visible_hyperlinks(content_area);
+    Some(protocol::ClientShellPopupSurface {
+        terminal_id: sidebar.terminal_id.to_string(),
+        title: String::new(),
+        width: None,
+        height: None,
+        frame: FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, cursor, &hyperlinks),
+        mouse_reporting: runtime.mouse_reporting_enabled(),
+        sgr_pixel_mouse: runtime.sgr_pixel_mouse_enabled(),
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+}
+
 fn render_popup_surface(
     app: &app::App,
     area: Rect,

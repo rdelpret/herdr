@@ -61,6 +61,16 @@ pub struct ClientWindowTitleSetParams {
     pub title: String,
 }
 
+/// Reports the size of the sidebar terminal's region in the requesting client shell, in
+/// cells, and whether it has the keyboard there (fork).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClientShellSidebarTerminalSetParams {
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(default)]
+    pub focused: bool,
+}
+
 /// Updates whether the requesting client shell receives and controls pane presentation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ClientShellSurfaceSetParams {

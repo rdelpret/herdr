@@ -25,6 +25,9 @@ pub(crate) struct ClientShellConfig {
     pub(super) agents: crate::config::AgentsSidebarConfig,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
     pub(super) status_indicators: crate::config::StatusIndicatorStyle,
+    /// Whether the config names a sidebar terminal program (fork), so the sidebar keeps room
+    /// for it and reports its size.
+    pub(super) sidebar_terminal: bool,
     pub(super) sound_enabled: bool,
     pub(super) toast_delivery: crate::config::ToastDelivery,
     pub(super) toast_delay_seconds: u64,
@@ -98,6 +101,9 @@ pub(super) struct ShellHitMap {
     pub(super) agent_sections: Vec<(Rect, String)>,
     /// Each agent section's header row, which rolls the section up or opens it.
     pub(super) agent_section_headers: Vec<(Rect, String)>,
+    /// The sidebar terminal's content (fork) and the divider row above it.
+    pub(super) sidebar_terminal: Option<PaneHit>,
+    pub(super) sidebar_terminal_divider: Rect,
     pub(super) endpoint_agents: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) agent_body: Rect,
     pub(super) agent_scrollbar: Rect,
@@ -198,6 +204,8 @@ pub(super) struct ClientAgentPress {
 }
 
 pub(super) enum ClientChromeDrag {
+    /// The divider above the sidebar terminal (fork).
+    SidebarTerminal,
     AgentRow {
         pane_id: String,
         target: Option<String>,
@@ -890,6 +898,15 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_width_manual: bool,
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
+    /// The sidebar terminal (fork): its latest surface from the server, whether it has the
+    /// keyboard, its share of the sidebar's height, its size at the last compose, and the
+    /// last size and focus reported to the server (with the server's boot id).
+    pub(super) sidebar_terminal_surface: Option<crate::protocol::ClientShellPopupSurface>,
+    pub(super) sidebar_terminal_focused: bool,
+    pub(super) sidebar_terminal_split: f32,
+    pub(super) sidebar_terminal_split_manual: bool,
+    pub(super) sidebar_terminal_size: Option<(u16, u16)>,
+    pub(super) sidebar_terminal_reported: Option<(String, u16, u16, bool)>,
     pub(super) agent_panel_sort_manual: bool,
     pub(super) last_sidebar_divider_click: Option<std::time::Instant>,
     pub(super) chrome_drag: Option<ClientChromeDrag>,
@@ -1065,6 +1082,16 @@ impl ClientShellState {
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
+            sidebar_terminal_surface: None,
+            sidebar_terminal_focused: false,
+            sidebar_terminal_split: preferences
+                .sidebar_terminal_split
+                .filter(|split| split.is_finite())
+                .map(|split| split.clamp(0.1, 0.8))
+                .unwrap_or(0.4),
+            sidebar_terminal_split_manual: preferences.sidebar_terminal_split.is_some(),
+            sidebar_terminal_size: None,
+            sidebar_terminal_reported: None,
             agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),
             last_sidebar_divider_click: None,
             chrome_drag: None,
@@ -1893,6 +1920,55 @@ impl ClientShellState {
             return true;
         }
         false
+    }
+
+    /// Takes the sidebar terminal's latest surface from the server (fork); `None` when it is
+    /// not running.
+    pub(crate) fn set_sidebar_terminal_surface(
+        &mut self,
+        surface: Option<crate::protocol::ClientShellPopupSurface>,
+    ) {
+        if surface.is_none() {
+            self.sidebar_terminal_focused = false;
+        }
+        self.sidebar_terminal_surface = surface;
+    }
+
+    /// Reports the sidebar terminal's size and focus to the server when they changed since the
+    /// last report to this server boot (fork). Called on the client's timer, so a resize, a
+    /// drag or a reconnect reaches the server within a tick.
+    pub(crate) fn tick_sidebar_terminal_report(&mut self, outcome: &mut ClientShellInput) {
+        let Some((cols, rows)) = self.sidebar_terminal_size else {
+            return;
+        };
+        let Some(boot_id) = self
+            .snapshot
+            .as_deref()
+            .map(|snapshot| snapshot.boot_id.clone())
+        else {
+            return;
+        };
+        let report = (boot_id, cols, rows, self.sidebar_terminal_focused);
+        if self.sidebar_terminal_reported.as_ref() == Some(&report) {
+            return;
+        }
+        let method = crate::api::schema::Method::ClientShellSidebarTerminalSet(
+            crate::api::schema::ClientShellSidebarTerminalSetParams {
+                cols,
+                rows,
+                focused: self.sidebar_terminal_focused,
+            },
+        );
+        // Quietly skip a server that does not know the method, or one not yet reachable.
+        if !self.endpoint_is_online(&self.active_endpoint_id)
+            || !self.supports_endpoint_method(&method)
+        {
+            return;
+        }
+        if self.push_endpoint_method_with_kind(method, super::PendingEndpointKind::Generic, outcome)
+        {
+            self.sidebar_terminal_reported = Some(report);
+        }
     }
 
     pub(crate) fn timer_delay(&self, now: std::time::Instant) -> std::time::Duration {

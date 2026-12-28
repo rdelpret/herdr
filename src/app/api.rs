@@ -208,6 +208,10 @@ impl App {
 
         let mut worktree_restore_updates = Vec::new();
         if let AppEvent::PaneDied { pane_id, .. } = &ev {
+            if self.is_sidebar_terminal_pane(*pane_id) {
+                self.sidebar_terminal_exited();
+                return Vec::new();
+            }
             if self
                 .state
                 .popup_pane

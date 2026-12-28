@@ -250,6 +250,8 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) workspace_drop_indicator_row: Option<u16>,
     /// The agent section an agent is being dragged over.
     pub(super) agent_drop_section: Option<&'a str>,
+    /// Rows at the bottom of the sidebar kept for the sidebar terminal and its divider (fork).
+    pub(super) sidebar_terminal_rows: u16,
 }
 
 pub(super) fn render_shell(

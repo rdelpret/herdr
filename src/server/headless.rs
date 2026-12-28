@@ -596,6 +596,9 @@ impl HeadlessServer {
                     crate::render_prof::event("full_render.invoke");
                     self.render_and_stream();
                 }
+                // The sidebar terminal travels apart from the pane surface (fork), so every
+                // path above leaves it to this, the retained one included.
+                self.stream_sidebar_terminal();
                 self.app.record_render_attempt(now, !hidden_only);
                 if interactive_due {
                     self.record_interactive_render(now);
@@ -665,7 +668,8 @@ impl HeadlessServer {
             }
 
             match event {
-                LoopEvent::Timer => {}
+                // The sidebar terminal waits out a pause after its program exits.
+                LoopEvent::Timer => self.app.ensure_sidebar_terminal(),
                 LoopEvent::Internal(ev) => {
                     if self.handle_internal_event_with_forwarding(ev) {
                         needs_render = true;
@@ -2472,6 +2476,48 @@ impl HeadlessServer {
                     client.pixel_mouse && client.host_sgr_pixels_active == Some(true)
                 });
                 let mut events = events;
+                // Input for the sidebar terminal (fork) comes as popup input with its id; it is
+                // shown to every shell client, so no owner tab gates it.
+                if let Some((sidebar_terminal_id, sidebar_pane_id)) = self
+                    .app
+                    .state
+                    .sidebar_terminal
+                    .as_ref()
+                    .filter(|sidebar| sidebar.terminal_id.as_str() == terminal_id)
+                    .map(|sidebar| (sidebar.terminal_id.clone(), sidebar.pane_id))
+                {
+                    let Some(runtime) = self.app.terminal_runtimes.get(&sidebar_terminal_id) else {
+                        return false;
+                    };
+                    super::pane_input::downgrade_ineligible_pixel_mouse(
+                        &mut events,
+                        pixel_mouse,
+                        runtime.current_size(),
+                        runtime.pixel_size(),
+                    );
+                    if let Some(client) = self.clients.get_mut(&client_id) {
+                        client.track_shell_input(
+                            ClientShellInputTarget::Popup(terminal_id.clone()),
+                            &events,
+                        );
+                    }
+                    let Some(runtime) = self.app.terminal_runtimes.get(&sidebar_terminal_id) else {
+                        return false;
+                    };
+                    let mut keyboard_forwarded = false;
+                    if let Err(err) = apply_client_terminal_input_events(
+                        runtime,
+                        &events,
+                        false,
+                        &mut keyboard_forwarded,
+                    ) {
+                        warn!(client_id, terminal_id, err = %err, "sidebar terminal input failed");
+                    }
+                    if keyboard_forwarded {
+                        self.note_interactive_input(sidebar_pane_id, Instant::now());
+                    }
+                    return false;
+                }
                 let Some((popup_terminal_id, popup_pane_id)) = self
                     .app
                     .state

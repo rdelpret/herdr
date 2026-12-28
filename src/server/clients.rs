@@ -178,6 +178,10 @@ pub(crate) struct ClientConnection {
     /// Last coherent shell replacement sent to this client.
     pub(crate) shell_snapshot: Option<crate::protocol::ClientShellSnapshot>,
     pub(crate) shell_agent_completions: Option<crate::protocol::endpoint::EndpointAgentCompletions>,
+    /// Whether this client's sidebar terminal has the keyboard, and the last sidebar terminal
+    /// frame sent to it (fork).
+    pub(crate) sidebar_terminal_focused: bool,
+    pub(crate) sidebar_terminal_sent: Option<crate::protocol::ClientShellPopupSurface>,
     /// View policy paired with the last coherent shell replacement.
     pub(crate) shell_agent_view: Option<crate::api::schema::AgentViewSetParams>,
     /// Monotonic shell replacement revision for this connection.
@@ -248,6 +252,8 @@ impl ClientConnection {
             shell_location: None,
             shell_snapshot: None,
             shell_agent_completions: None,
+            sidebar_terminal_focused: false,
+            sidebar_terminal_sent: None,
             shell_agent_view: None,
             shell_projection_revision: 0,
             shell_endpoint_command_in_flight: false,

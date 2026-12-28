@@ -22,6 +22,7 @@ mod ids;
 mod popup;
 mod runtime;
 mod session;
+mod sidebar_terminal;
 pub mod state;
 mod tab_bar_status;
 mod terminal_targets;
@@ -569,6 +570,11 @@ impl App {
             ),
             plugin_panes: std::collections::HashMap::new(),
             popup_pane: None,
+            sidebar_terminal: None,
+            sidebar_terminal_config: crate::app::sidebar_terminal::SidebarTerminalConfig {
+                argv: config.ui.sidebar_terminal.clone(),
+                ..Default::default()
+            },
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,
@@ -908,6 +914,12 @@ impl App {
                 self.state.pane_scrollbars = config.ui.pane_scrollbars;
                 self.state.pane_gaps = config.ui.pane_gaps;
                 self.state.dock.enabled = config.ui.dock;
+                if self.state.sidebar_terminal_config.argv != config.ui.sidebar_terminal {
+                    // A new program: stop the old one; the next timer tick starts this one.
+                    self.state.sidebar_terminal_config.argv = config.ui.sidebar_terminal.clone();
+                    self.close_sidebar_terminal();
+                    self.state.sidebar_terminal_config.exited_at = None;
+                }
                 self.state.dock.bg = crate::dock::Dock::theme_bg(&config);
                 self.state.dock.start(self.render_dirty.clone());
                 self.state.show_agent_labels_on_pane_borders =

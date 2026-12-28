@@ -442,6 +442,38 @@ impl HeadlessServer {
         })
     }
 
+    /// Sends each shell client the sidebar terminal's surface when it changed since the last
+    /// one it got (fork), as its own endpoint control.
+    pub(super) fn stream_sidebar_terminal(&mut self) {
+        let surface = crate::server::client_shell::render_sidebar_terminal_surface(&self.app);
+        let targets = self
+            .clients
+            .iter()
+            .filter(|(_, client)| {
+                client.is_active_shell_client() && client.sidebar_terminal_sent != surface
+            })
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return;
+        }
+        let Ok(data) = serde_json::to_string(&surface) else {
+            return;
+        };
+        for client_id in targets {
+            if let Some(client) = self.clients.get_mut(&client_id) {
+                client.sidebar_terminal_sent = surface.clone();
+            }
+            self.send_to_client(
+                client_id,
+                ServerMessage::EndpointControl {
+                    kind: crate::protocol::endpoint::SIDEBAR_TERMINAL_KIND.into(),
+                    data: data.clone(),
+                },
+            );
+        }
+    }
+
     pub(super) fn render_and_stream(&mut self) {
         self.render_and_stream_with_graphics_limit(MAX_GRAPHICS_FRAME_SIZE);
     }

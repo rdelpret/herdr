@@ -681,7 +681,8 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return None;
                 }
-                self.focused_pane_id().map(ClientInputTarget::Pane)
+                self.sidebar_terminal_input_target()
+                    .or_else(|| self.focused_pane_id().map(ClientInputTarget::Pane))
             }
             ClientShellMode::Prefix => {
                 let return_mode = if self.copy_mode.as_ref().is_some_and(|copy_mode| {
@@ -1182,7 +1183,22 @@ impl ClientShellState {
         }
     }
 
+    /// The sidebar terminal, while it has the keyboard (fork): the bindings and the prefix are
+    /// checked first, so the keyboard can always leave it.
+    fn sidebar_terminal_input_target(&self) -> Option<ClientInputTarget> {
+        if !self.sidebar_terminal_focused || self.hits.sidebar_terminal.is_none() {
+            return None;
+        }
+        self.sidebar_terminal_surface
+            .as_ref()
+            .map(|surface| ClientInputTarget::Popup(surface.terminal_id.clone()))
+    }
+
     fn push_focused_pane_event(&self, event: ClientPaneInputEvent, outcome: &mut ClientShellInput) {
+        if let Some(target) = self.sidebar_terminal_input_target() {
+            super::push_target_event(target, event, outcome);
+            return;
+        }
         if let Some(pane_id) = self.focused_pane_id() {
             super::push_target_event(ClientInputTarget::Pane(pane_id), event, outcome);
         }

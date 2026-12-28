@@ -211,6 +211,11 @@ pub(crate) fn render_sidebar(
     } else {
         Rect::new(area.right().saturating_sub(1), area.y, 1, area.height)
     };
+    // The sidebar terminal (fork) takes the bottom rows; spaces and agents share the rest.
+    let area = Rect {
+        height: area.height.saturating_sub(state.sidebar_terminal_rows),
+        ..area
+    };
     let (workspace_area, detail_area) =
         crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split);
     hits.sidebar_section_divider =

@@ -875,6 +875,10 @@ pub struct AppState {
     pub(crate) plugin_panes: std::collections::HashMap<PaneId, PluginPaneRecord>,
     /// Session-modal terminal popup. This is intentionally outside workspace layouts.
     pub(crate) popup_pane: Option<PopupPaneState>,
+    /// The always-on terminal shell clients draw in their sidebar (fork), also outside
+    /// workspace layouts, and what it should run.
+    pub(crate) sidebar_terminal: Option<crate::app::sidebar_terminal::SidebarTerminalState>,
+    pub(crate) sidebar_terminal_config: crate::app::sidebar_terminal::SidebarTerminalConfig,
     /// The strip under every tab's panes (crate::dock).
     pub(crate) dock: crate::dock::Dock,
     /// Recent plugin action/event command executions.
@@ -1117,6 +1121,8 @@ impl AppState {
             installed_plugins: std::collections::HashMap::new(),
             plugin_panes: std::collections::HashMap::new(),
             popup_pane: None,
+            sidebar_terminal: None,
+            sidebar_terminal_config: Default::default(),
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,
@@ -1302,6 +1308,19 @@ impl AppState {
                 !attached_terminal_ids.contains(&popup.terminal_id),
                 "popup terminal {} must not be attached to a tiled pane",
                 popup.terminal_id
+            );
+        }
+        if let Some(sidebar) = &self.sidebar_terminal {
+            assert!(
+                self.terminals.contains_key(&sidebar.terminal_id),
+                "sidebar terminal {:?} references missing terminal {}",
+                sidebar.pane_id,
+                sidebar.terminal_id
+            );
+            assert!(
+                !attached_terminal_ids.contains(&sidebar.terminal_id),
+                "sidebar terminal {} must not be attached to a tiled pane",
+                sidebar.terminal_id
             );
         }
         for &pane_id in self.plugin_panes.keys() {
