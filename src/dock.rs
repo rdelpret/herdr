@@ -314,13 +314,12 @@ fn ollama_host() -> (String, String) {
 fn fetch_ollama() -> Result<Vec<Loaded>, String> {
     let (hostport, host) = ollama_host();
     let unreachable = || format!("ollama not reachable at {hostport}");
-    let addr = hostport
+    // localhost resolves to ::1 first and Ollama listens on IPv4 by default, so try each.
+    let mut stream = hostport
         .to_socket_addrs()
-        .ok()
-        .and_then(|mut addrs| addrs.next())
+        .map_err(|_| unreachable())?
+        .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok())
         .ok_or_else(unreachable)?;
-    let mut stream =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|_| unreachable())?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     write!(
         stream,
@@ -565,7 +564,10 @@ fn render_dock(buf: &mut Buffer, rect: Rect, data: &DockData, now: i64) {
 
     let mut left = model_lines(snap);
     left.extend(gpu_lines(snap, usize::from(left_w).saturating_sub(1)));
-    let spark_rows = usize::from(body.height).saturating_sub(left.len());
+    // A short history strip: enough to see load come and go without filling the column.
+    let spark_rows = usize::from(body.height)
+        .saturating_sub(left.len() + 1)
+        .min(3);
     for (i, line) in left.iter().take(usize::from(body.height)).enumerate() {
         put(
             buf,
@@ -668,7 +670,7 @@ fn unload_in(expires_at: &str) -> String {
 }
 
 fn gpu_lines(snap: &Snapshot, width: usize) -> Vec<Line> {
-    let bar_w = width.saturating_sub(9 + 6).max(4);
+    let bar_w = width.saturating_sub(9 + 9).max(4); // the label, then " 137.4 GB"
     let gpu = match snap.gpu {
         Some(g) => {
             let mut line = bar(f64::from(g) / 100.0, bar_w);
@@ -700,14 +702,7 @@ fn sparkline(history: &VecDeque<f32>, width: usize, height: usize) -> Vec<Line> 
             for v in &shown {
                 let eighths = (v / 100.0 * height as f32 * 8.0).round() - from_bottom * 8.0;
                 let idx = eighths.clamp(0.0, 8.0) as usize;
-                let color = if *v > 85.0 {
-                    RED
-                } else if *v > 60.0 {
-                    YELLOW
-                } else {
-                    ACCENT
-                };
-                line.push((BLOCKS[idx].into(), fg(color)));
+                line.push((BLOCKS[idx].into(), fg(ACCENT)));
             }
             line
         })
@@ -815,7 +810,18 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
                 let frac = f.context() as f64 / limit as f64;
                 detail.push(("  context ".into(), dim()));
                 detail.extend(bar(frac, width.saturating_sub(40).clamp(6, 30)));
-                detail.push((format!(" {:.0}%", 100.0 * frac), Style::default()));
+                detail.push((
+                    format!(
+                        " {} / {} ({:.0}%)",
+                        compact(f.context()),
+                        compact(limit),
+                        100.0 * frac
+                    ),
+                    Style::default(),
+                ));
+            } else if f.context() > 0 {
+                // Without Ollama there is no window size, only how much the prompt filled.
+                detail.push((format!("  context {} tokens", compact(f.context())), dim()));
             }
         }
         if let Some(note) = health(snap, t, *open, now, working) {
@@ -884,15 +890,29 @@ fn replies_lines(snap: &Snapshot, width: usize, rows: usize) -> Vec<Line> {
     } else {
         speeds.iter().sum::<f64>() / speeds.len() as f64
     };
+    let shown: Vec<&&Turn> = done.iter().take(rows.saturating_sub(1)).collect();
+    // The session column only tells rows apart when they come from more than one session.
+    let many = shown
+        .iter()
+        .map(|t| t.sid.as_str())
+        .collect::<HashSet<_>>()
+        .len()
+        > 1;
     let mut out: Vec<Line> = vec![vec![(
         format!(
-            "{:<8}  {:>7}  {:>7}  {:>7}  {:>7}  {:<6}  session",
-            "when", "tok/s", "1st tok", "wrote", "context", "result"
+            "{:<8}  {:>7}  {:>7}  {:>7}  {:>7}  {:<6}  {}",
+            "when",
+            "tok/s",
+            "1st tok",
+            "wrote",
+            "context",
+            "result",
+            if many { "session" } else { "" }
         ),
         dim(),
     )]];
     let fixed = 8 + 2 + 7 + 2 + 7 + 2 + 7 + 2 + 7 + 2 + 6 + 2;
-    for t in done.iter().take(rows.saturating_sub(1)) {
+    for t in shown {
         let when = local_hms(t.created() / 1000);
         let speed = match t.tps() {
             Some(v) => {
@@ -927,7 +947,11 @@ fn replies_lines(snap: &Snapshot, width: usize, rows: usize) -> Vec<Line> {
                 Style::default(),
             ),
             (format!("{result:<6}  "), result_style),
-            (truncate(t.place(), width.saturating_sub(fixed)), dim()),
+            if many {
+                (truncate(t.place(), width.saturating_sub(fixed)), dim())
+            } else {
+                (String::new(), dim())
+            },
         ]);
     }
     out
@@ -1121,6 +1145,25 @@ mod tests {
             ..turn
         };
         assert_eq!(timed.tps(), Some(5.0));
+    }
+
+    /// Collects real numbers and prints the dock as text: `cargo test dock::tests::print_live
+    /// -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads this machine's Ollama, OpenCode and GPU"]
+    fn print_live() {
+        let mut data = DockData {
+            snapshot: Some(collect(open_windows())),
+            ..DockData::default()
+        };
+        data.gpu_history = (0..80).map(|i| ((i * 7) % 100) as f32).collect();
+        let rect = Rect::new(0, 0, 150, 12);
+        let mut buf = Buffer::empty(rect);
+        render_dock(&mut buf, rect, &data, now_ms());
+        for y in 0..rect.height {
+            let line: String = (0..rect.width).map(|x| buf[(x, y)].symbol()).collect();
+            println!("{line}");
+        }
     }
 
     #[test]
