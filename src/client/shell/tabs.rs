@@ -101,14 +101,15 @@ pub(crate) fn render_tab_bar(
         }
         let rect = Rect::new(x, area.y, width, 1);
         let style = if let Some(bg) = tab_token_color(snapshot, &tab.tab_id, TAB_BG_TOKEN) {
-            // A pane in this tab colored it (pane metadata token `tab_bg`, optional `tab_fg`).
+            // A pane in this tab colored it (pane metadata token `tab_bg`, optional `tab_fg`);
+            // the focused tab takes `tab_focus_bg` instead when one is set.
             let fg = tab_token_color(snapshot, &tab.tab_id, TAB_FG_TOKEN)
                 .unwrap_or_else(|| panel_contrast_fg(palette));
-            let base = Style::default().fg(fg).bg(bg);
             if tab.focused {
-                base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                let bg = tab_token_color(snapshot, &tab.tab_id, TAB_FOCUS_BG_TOKEN).unwrap_or(bg);
+                Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
             } else {
-                base
+                Style::default().fg(fg).bg(bg)
             }
         } else if tab.focused {
             let base = Style::default()
@@ -384,6 +385,7 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
 /// Pane metadata tokens that color the tab holding the pane: `#rgb` or `#rrggbb`.
 const TAB_BG_TOKEN: &str = "tab_bg";
 const TAB_FG_TOKEN: &str = "tab_fg";
+const TAB_FOCUS_BG_TOKEN: &str = "tab_focus_bg";
 
 /// The color the first agent pane in `tab_id` reports under `token`, if it is a hex color.
 fn tab_token_color(
@@ -410,7 +412,7 @@ fn tab_label(tab: &ClientShellTab) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_tab_scroll, tab_token_color, TAB_BG_TOKEN, TAB_FG_TOKEN};
+    use super::{max_tab_scroll, tab_token_color, TAB_BG_TOKEN, TAB_FG_TOKEN, TAB_FOCUS_BG_TOKEN};
     use crate::client::shell::tests::snapshot;
     use crate::protocol::ClientShellAgent;
     use ratatui::style::Color;
@@ -456,6 +458,7 @@ mod tests {
             Some(Color::Rgb(0x11, 0x22, 0x33))
         );
         assert_eq!(tab_token_color(&snap, "t3", TAB_BG_TOKEN), None);
+        assert_eq!(tab_token_color(&snap, "t1", TAB_FOCUS_BG_TOKEN), None);
     }
 
     #[test]
