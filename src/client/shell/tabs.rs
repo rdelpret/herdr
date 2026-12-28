@@ -24,7 +24,7 @@ pub(crate) fn render_tab_bar(
     let desired_widths = tabs
         .iter()
         .map(|tab| {
-            let label = tab_label(tab);
+            let label = shown_tab_label(snapshot, tab);
             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
         })
         .collect::<Vec<_>>();
@@ -92,7 +92,7 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(tab);
+        let name = shown_tab_label(snapshot, tab);
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -386,6 +386,8 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
 const TAB_BG_TOKEN: &str = "tab_bg";
 const TAB_FG_TOKEN: &str = "tab_fg";
 const TAB_FOCUS_BG_TOKEN: &str = "tab_focus_bg";
+/// A pane metadata token drawn before its tab's name (a spinner frame, say).
+const TAB_PREFIX_TOKEN: &str = "tab_prefix";
 
 /// The color the first agent pane in `tab_id` reports under `token`, if it is a hex color.
 fn tab_token_color(
@@ -402,6 +404,21 @@ fn tab_token_color(
         .map(|(_, value)| crate::config::parse_color(value))
 }
 
+/// The tab's name as the bar shows it: after the `tab_prefix` a pane in the tab reports, if any.
+fn shown_tab_label(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> String {
+    let prefix = snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.tab_id == tab.tab_id)
+        .flat_map(|agent| agent.tokens.iter())
+        .find(|(name, value)| name == TAB_PREFIX_TOKEN && !value.trim().is_empty())
+        .map(|(_, value)| value.trim());
+    match prefix {
+        Some(prefix) => format!("{prefix} {}", tab_label(tab)),
+        None => tab_label(tab),
+    }
+}
+
 fn tab_label(tab: &ClientShellTab) -> String {
     if tab.zoomed {
         format!("{} Z", tab.label)
@@ -412,7 +429,10 @@ fn tab_label(tab: &ClientShellTab) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_tab_scroll, tab_token_color, TAB_BG_TOKEN, TAB_FG_TOKEN, TAB_FOCUS_BG_TOKEN};
+    use super::{
+        max_tab_scroll, shown_tab_label, tab_token_color, TAB_BG_TOKEN, TAB_FG_TOKEN,
+        TAB_FOCUS_BG_TOKEN,
+    };
     use crate::client::shell::tests::snapshot;
     use crate::protocol::ClientShellAgent;
     use ratatui::style::Color;
@@ -459,6 +479,19 @@ mod tests {
         );
         assert_eq!(tab_token_color(&snap, "t3", TAB_BG_TOKEN), None);
         assert_eq!(tab_token_color(&snap, "t1", TAB_FOCUS_BG_TOKEN), None);
+    }
+
+    #[test]
+    fn a_tab_prefix_token_goes_before_the_tab_name() {
+        let mut snap = snapshot();
+        let mut tab = snap.tabs[0].clone();
+        tab.tab_id = "t1".into();
+        tab.label = "WAVE".into();
+        tab.zoomed = false;
+        snap.agents = vec![agent("t1", &[("tab_prefix", "⠋")])];
+        assert_eq!(shown_tab_label(&snap, &tab), "⠋ WAVE");
+        snap.agents = vec![agent("t1", &[("tab_prefix", " ")])];
+        assert_eq!(shown_tab_label(&snap, &tab), "WAVE");
     }
 
     #[test]
