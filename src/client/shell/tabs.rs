@@ -106,8 +106,12 @@ pub(crate) fn render_tab_bar(
             let fg = tab_token_color(snapshot, &tab.tab_id, TAB_FG_TOKEN)
                 .unwrap_or_else(|| panel_contrast_fg(palette));
             if tab.focused {
+                // The focused tab keeps the bar's dark text whatever the state colors say.
                 let bg = tab_token_color(snapshot, &tab.tab_id, TAB_FOCUS_BG_TOKEN).unwrap_or(bg);
-                Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(panel_contrast_fg(palette))
+                    .bg(bg)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(fg).bg(bg)
             }
@@ -134,6 +138,16 @@ pub(crate) fn render_tab_bar(
             right_padding = padding.saturating_sub(left) as usize,
         );
         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+        // The prefix takes its own color (`tab_prefix_fg`) off the focused tab.
+        if !tab.focused && tab_prefix(snapshot, &tab.tab_id).is_some() {
+            if let Some(color) = tab_token_color(snapshot, &tab.tab_id, TAB_PREFIX_FG_TOKEN) {
+                if let Some(cell) = buffer.cell_mut((rect.x + left, rect.y)) {
+                    if left < rect.width {
+                        cell.set_fg(color);
+                    }
+                }
+            }
+        }
         hits.tabs.push((rect, tab.tab_id.clone()));
         first_visible.get_or_insert(index);
         last_visible = Some(index);
@@ -386,8 +400,9 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
 const TAB_BG_TOKEN: &str = "tab_bg";
 const TAB_FG_TOKEN: &str = "tab_fg";
 const TAB_FOCUS_BG_TOKEN: &str = "tab_focus_bg";
-/// A pane metadata token drawn before its tab's name (a spinner frame, say).
+/// A pane metadata token drawn before its tab's name (a spinner frame, say), and its color.
 const TAB_PREFIX_TOKEN: &str = "tab_prefix";
+const TAB_PREFIX_FG_TOKEN: &str = "tab_prefix_fg";
 
 /// The color the first agent pane in `tab_id` reports under `token`, if it is a hex color.
 fn tab_token_color(
@@ -406,17 +421,20 @@ fn tab_token_color(
 
 /// The tab's name as the bar shows it: after the `tab_prefix` a pane in the tab reports, if any.
 fn shown_tab_label(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> String {
-    let prefix = snapshot
-        .agents
-        .iter()
-        .filter(|agent| agent.tab_id == tab.tab_id)
-        .flat_map(|agent| agent.tokens.iter())
-        .find(|(name, value)| name == TAB_PREFIX_TOKEN && !value.trim().is_empty())
-        .map(|(_, value)| value.trim());
-    match prefix {
+    match tab_prefix(snapshot, &tab.tab_id) {
         Some(prefix) => format!("{prefix} {}", tab_label(tab)),
         None => tab_label(tab),
     }
+}
+
+fn tab_prefix<'a>(snapshot: &'a ClientShellSnapshot, tab_id: &str) -> Option<&'a str> {
+    snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.tab_id == tab_id)
+        .flat_map(|agent| agent.tokens.iter())
+        .find(|(name, value)| name == TAB_PREFIX_TOKEN && !value.trim().is_empty())
+        .map(|(_, value)| value.trim())
 }
 
 fn tab_label(tab: &ClientShellTab) -> String {
