@@ -43,6 +43,8 @@ pub(crate) fn is_dock_split_path(path: &[bool]) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct Dock {
     pub(crate) enabled: bool,
+    /// The dock's background: the theme's sidebar color, so the two side panels match.
+    pub(crate) bg: Option<Color>,
     /// The dock's height, its border included.
     pub(crate) rows: u16,
     /// The full pane area's height the last time the dock was laid out, so a drag ratio can be
@@ -71,6 +73,17 @@ impl Dock {
             rows,
             ..Self::new(enabled)
         }
+    }
+
+    /// The theme color the dock takes as its background (`theme.custom.sidebar_bg`).
+    pub(crate) fn theme_bg(config: &crate::config::Config) -> Option<Color> {
+        config
+            .theme
+            .custom
+            .as_ref()?
+            .sidebar_bg
+            .as_deref()
+            .map(crate::config::parse_color)
     }
 
     /// Keeps the height for the next start.
@@ -149,6 +162,13 @@ impl Dock {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         render_dock(buf, rect, &data, now_ms());
+        if let Some(bg) = self.bg {
+            for y in rect.y..rect.bottom() {
+                for x in rect.x..rect.right() {
+                    buf[(x, y)].set_bg(bg);
+                }
+            }
+        }
     }
 }
 
