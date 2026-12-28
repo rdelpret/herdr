@@ -514,11 +514,12 @@ pub(super) fn render_pane_surface(
     })
 }
 
-/// The sidebar terminal's surface at its reported size (fork), or none when it is not running.
-pub(super) fn render_sidebar_terminal_surface(
+/// A plugin slot's surface at its size (fork), or none when it is not running.
+pub(super) fn render_plugin_slot_surface(
     app: &app::App,
+    slot: crate::app::plugin_slots::PluginSlot,
 ) -> Option<protocol::ClientShellPopupSurface> {
-    let sidebar = app.state.sidebar_terminal.as_ref()?;
+    let sidebar = app.state.plugin_slots.get(slot).running.as_ref()?;
     let runtime = app.terminal_runtimes.get(&sidebar.terminal_id)?;
     let content_area = Rect::new(0, 0, sidebar.cols, sidebar.rows);
     let (buffer, cursor) =

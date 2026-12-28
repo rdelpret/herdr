@@ -13,7 +13,7 @@ pub(crate) const MAX_ENDPOINT_REQUEST_ID_BYTES: usize = 128;
 const ENDPOINT_RESPONSE_CHUNK_BYTES: usize = 512 * 1024;
 
 const CLIENT_SHELL_METHODS: &[&str] = &[
-    "client_shell.sidebar_terminal.set",
+    "client_shell.plugin_slot.set",
     "client_shell.surface.set",
     "command.invoke",
     "integration.install",
@@ -295,12 +295,10 @@ mod tests {
             actual.remove("pane.clear").as_deref(),
             Some("0301d288ba198ddaa427dd7421c71911cccaf4ea03544531efa8b67ca21b08f6")
         );
-        // Fork: the sidebar terminal's size and focus.
+        // Fork: plugin slots' size, focus and reload.
         assert_eq!(
-            actual
-                .remove("client_shell.sidebar_terminal.set")
-                .as_deref(),
-            Some("b62a4e0aa4f4d655811d1caaa8d7d7ef228b183abdbfa2dc338aa1edd4964b2d")
+            actual.remove("client_shell.plugin_slot.set").as_deref(),
+            Some("0df03a57720615b42795242eccb22351eadcbae59e85b61e2de3594b5a247ed4")
         );
         // Fork: the sectioned agent list reports a drop through pane.report_metadata.
         assert_eq!(

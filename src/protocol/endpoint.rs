@@ -31,9 +31,15 @@ pub const AGENT_VIEW_PROJECTION_CAPABILITY: &str = "agent_view_projection";
 pub const AGENT_VIEW_PROJECTION_KIND: &str = "endpoint.agent-view.v1";
 pub const AGENT_COMPLETIONS_CAPABILITY: &str = "agent_completions";
 pub const AGENT_COMPLETIONS_KIND: &str = "endpoint.agent-completions.v1";
-/// The sidebar terminal's surface (fork): a `ClientShellPopupSurface` as JSON, or `null` when
-/// there is none. A client that does not know the kind ignores it.
-pub const SIDEBAR_TERMINAL_KIND: &str = "endpoint.sidebar-terminal.v1";
+/// A plugin slot's surface (fork): `EndpointPluginSlot` as JSON, its surface `null` when the
+/// slot is not running. A client that does not know the kind ignores it.
+pub const PLUGIN_SLOT_KIND: &str = "endpoint.plugin-slot.v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointPluginSlot {
+    pub slot: String,
+    pub surface: Option<crate::protocol::ClientShellPopupSurface>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointAgentCompletions {

@@ -10,8 +10,8 @@ pub(crate) enum EndpointControlMessage {
     HealthPong,
     AgentViewProjection(DecodedAgentViewProjection),
     AgentCompletions(crate::protocol::endpoint::EndpointAgentCompletions),
-    /// The sidebar terminal's surface (fork), or none when it is not running.
-    SidebarTerminal(Option<Box<crate::protocol::ClientShellPopupSurface>>),
+    /// A plugin slot's surface (fork), none when it is not running.
+    PluginSlot(Box<crate::protocol::endpoint::EndpointPluginSlot>),
     Snapshot(Box<crate::protocol::ClientShellSnapshot>),
     Ignored,
 }
@@ -23,9 +23,9 @@ pub(crate) fn decode_endpoint_control(
     if kind == crate::protocol::endpoint::HEALTH_PONG_KIND {
         return Ok(EndpointControlMessage::HealthPong);
     }
-    if kind == crate::protocol::endpoint::SIDEBAR_TERMINAL_KIND {
+    if kind == crate::protocol::endpoint::PLUGIN_SLOT_KIND {
         return Ok(serde_json::from_str(data)
-            .map(EndpointControlMessage::SidebarTerminal)
+            .map(EndpointControlMessage::PluginSlot)
             .unwrap_or(EndpointControlMessage::Ignored));
     }
     if kind == crate::protocol::endpoint::AGENT_COMPLETIONS_KIND {

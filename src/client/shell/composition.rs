@@ -173,7 +173,7 @@ impl ClientShellState {
     /// while its program starts.
     fn render_sidebar_terminal_chrome(&self, buffer: &mut Buffer, divider: Rect, content: Rect) {
         let palette = &self.config.palette;
-        let line = ratatui::style::Style::default().fg(if self.sidebar_terminal_focused {
+        let line = ratatui::style::Style::default().fg(if self.focused_slot == Some("sidebar") {
             palette.accent
         } else {
             palette.surface_dim
@@ -397,6 +397,7 @@ impl ClientShellState {
             self.hits.tab_scroll_right = Rect::default();
         }
         self.hits.sidebar_terminal = None;
+        self.hits.dock_terminal = None;
         self.hits.sidebar_terminal_divider = Rect::default();
         if let Some((divider, content)) = sidebar_terminal {
             self.hits.sidebar_terminal_divider = divider;
@@ -409,27 +410,58 @@ impl ClientShellState {
         });
         blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
-        if let (Some((_, content)), Some(sidebar)) =
-            (sidebar_terminal, self.sidebar_terminal_surface.as_ref())
-        {
-            // The sidebar terminal's cursor shows only while it has the keyboard.
+        // Plugin slots (fork): the sidebar's at the bottom of the sidebar, the dock's in the
+        // pane area's last rows, which the server keeps for it under the dock's border. A
+        // slot's cursor shows only while it has the keyboard.
+        let dock_terminal = self.dock_terminal_surface.as_ref().map(|dock| {
+            let ps = layout.pane_surface;
+            let height = dock.frame.height.min(ps.height);
+            Rect::new(
+                ps.x,
+                ps.bottom() - height,
+                dock.frame.width.min(ps.width),
+                height,
+            )
+        });
+        let slots = [
+            (
+                "sidebar",
+                sidebar_terminal.map(|(_, content)| content),
+                self.sidebar_terminal_surface.as_ref(),
+            ),
+            ("dock", dock_terminal, self.dock_terminal_surface.as_ref()),
+        ];
+        let mut slot_hits = Vec::new();
+        for (slot, content, surface) in slots {
+            let (Some(content), Some(surface)) = (content, surface) else {
+                continue;
+            };
             let pane_cursor = frame.cursor.clone();
-            blit_pane_surface(&mut frame, &sidebar.frame, content);
-            if !self.sidebar_terminal_focused {
+            blit_pane_surface(&mut frame, &surface.frame, content);
+            if self.focused_slot != Some(slot) {
                 frame.cursor = pane_cursor;
             }
-            self.hits.sidebar_terminal = Some(PaneHit {
-                rect: content,
-                inner_rect: content,
-                scrollbar_rect: None,
-                scroll: None,
-                pane_id: sidebar.terminal_id.clone(),
-                popup: true,
-                mouse_reporting: sidebar.mouse_reporting,
-                sgr_pixel_mouse: sidebar.sgr_pixel_mouse,
-                pixel_width: sidebar.pixel_width,
-                pixel_height: sidebar.pixel_height,
-            });
+            slot_hits.push((
+                slot,
+                PaneHit {
+                    rect: content,
+                    inner_rect: content,
+                    scrollbar_rect: None,
+                    scroll: None,
+                    pane_id: surface.terminal_id.clone(),
+                    popup: true,
+                    mouse_reporting: surface.mouse_reporting,
+                    sgr_pixel_mouse: surface.sgr_pixel_mouse,
+                    pixel_width: surface.pixel_width,
+                    pixel_height: surface.pixel_height,
+                },
+            ));
+        }
+        for (slot, hit) in slot_hits {
+            match slot {
+                "sidebar" => self.hits.sidebar_terminal = Some(hit),
+                _ => self.hits.dock_terminal = Some(hit),
+            }
         }
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
         let has_selection = self

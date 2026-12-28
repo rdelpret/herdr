@@ -208,8 +208,8 @@ impl App {
 
         let mut worktree_restore_updates = Vec::new();
         if let AppEvent::PaneDied { pane_id, .. } = &ev {
-            if self.is_sidebar_terminal_pane(*pane_id) {
-                self.sidebar_terminal_exited();
+            if let Some(slot) = self.state.plugin_slots.slot_for_pane(*pane_id) {
+                self.plugin_slot_exited(slot);
                 return Vec::new();
             }
             if self

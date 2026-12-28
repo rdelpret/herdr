@@ -5,6 +5,8 @@ onboarding = false
 dock = true
 # Always-on app in a pane at the bottom of the sidebar (our herdr build): Sample Digger.
 sidebar_terminal = ["/Users/rdelprete/github.com/rdelpret/crate/bin/crate"]
+# The dock under every tab runs lltop as a plugin too; right-click a slot to restart its program.
+dock_terminal = ["/Users/rdelprete/github.com/rdelpret/lltop/lltop"]
 
 # Claude agents and spaces draw their own state circle ($dot, from the local.quiet-blink
 # plugin) in place of state_icon: solid blue when quiet, a pink braille ring, blinking red when blocked

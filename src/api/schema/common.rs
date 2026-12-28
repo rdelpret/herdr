@@ -61,14 +61,20 @@ pub struct ClientWindowTitleSetParams {
     pub title: String,
 }
 
-/// Reports the size of the sidebar terminal's region in the requesting client shell, in
-/// cells, and whether it has the keyboard there (fork).
+/// Reports a plugin slot's region in the requesting client shell (fork): its size in cells
+/// (the sidebar's; zero leaves a size the server knows alone), whether it has the keyboard
+/// there, and a request to restart its program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ClientShellSidebarTerminalSetParams {
+pub struct ClientShellPluginSlotSetParams {
+    pub slot: String,
+    #[serde(default)]
     pub cols: u16,
+    #[serde(default)]
     pub rows: u16,
     #[serde(default)]
     pub focused: bool,
+    #[serde(default)]
+    pub reload: bool,
 }
 
 /// Updates whether the requesting client shell receives and controls pane presentation.

@@ -571,12 +571,11 @@ fn handle_request(
         });
     }
 
-    if matches!(&request.method, Method::ClientShellSidebarTerminalSet(_)) {
+    if matches!(&request.method, Method::ClientShellPluginSlotSet(_)) {
         return error_response_json(
             request.id,
             "connection_local_only",
-            "client_shell.sidebar_terminal.set is only available through a client shell endpoint"
-                .into(),
+            "client_shell.plugin_slot.set is only available through a client shell endpoint".into(),
         );
     }
 
@@ -625,7 +624,7 @@ pub(crate) fn api_method_name(method: &Method) -> &'static str {
         Method::CommandInvoke(_) => "command.invoke",
         Method::ClientWindowTitleSet(_) => "client.window_title.set",
         Method::ClientWindowTitleClear(_) => "client.window_title.clear",
-        Method::ClientShellSidebarTerminalSet(_) => "client_shell.sidebar_terminal.set",
+        Method::ClientShellPluginSlotSet(_) => "client_shell.plugin_slot.set",
         Method::ClientShellSurfaceSet(_) => "client_shell.surface.set",
         Method::SessionSnapshot(_) => "session.snapshot",
         Method::WorkspaceCreate(_) => "workspace.create",

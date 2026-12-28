@@ -1183,15 +1183,15 @@ impl ClientShellState {
         }
     }
 
-    /// The sidebar terminal, while it has the keyboard (fork): the bindings and the prefix are
-    /// checked first, so the keyboard can always leave it.
+    /// The plugin slot that has the keyboard (fork): the bindings and the prefix are checked
+    /// first, so the keyboard can always leave it.
     fn sidebar_terminal_input_target(&self) -> Option<ClientInputTarget> {
-        if !self.sidebar_terminal_focused || self.hits.sidebar_terminal.is_none() {
-            return None;
-        }
-        self.sidebar_terminal_surface
-            .as_ref()
-            .map(|surface| ClientInputTarget::Popup(surface.terminal_id.clone()))
+        let hit = match self.focused_slot? {
+            "sidebar" => self.hits.sidebar_terminal.as_ref(),
+            "dock" => self.hits.dock_terminal.as_ref(),
+            _ => None,
+        }?;
+        Some(ClientInputTarget::Popup(hit.pane_id.clone()))
     }
 
     fn push_focused_pane_event(&self, event: ClientPaneInputEvent, outcome: &mut ClientShellInput) {

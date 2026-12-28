@@ -101,8 +101,9 @@ pub(super) struct ShellHitMap {
     pub(super) agent_sections: Vec<(Rect, String)>,
     /// Each agent section's header row, which rolls the section up or opens it.
     pub(super) agent_section_headers: Vec<(Rect, String)>,
-    /// The sidebar terminal's content (fork) and the divider row above it.
+    /// The plugin slots' content (fork) and the divider row above the sidebar's.
     pub(super) sidebar_terminal: Option<PaneHit>,
+    pub(super) dock_terminal: Option<PaneHit>,
     pub(super) sidebar_terminal_divider: Rect,
     pub(super) endpoint_agents: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) agent_body: Rect,
@@ -898,15 +899,16 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_width_manual: bool,
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
-    /// The sidebar terminal (fork): its latest surface from the server, whether it has the
-    /// keyboard, its share of the sidebar's height, its size at the last compose, and the
-    /// last size and focus reported to the server (with the server's boot id).
+    /// The plugin slots (fork): each slot's latest surface from the server, the slot that has
+    /// the keyboard, the sidebar slot's share of the sidebar's height and its size at the last
+    /// compose, and the last size and focus reported per slot (with the server's boot id).
     pub(super) sidebar_terminal_surface: Option<crate::protocol::ClientShellPopupSurface>,
-    pub(super) sidebar_terminal_focused: bool,
+    pub(super) dock_terminal_surface: Option<crate::protocol::ClientShellPopupSurface>,
+    pub(super) focused_slot: Option<&'static str>,
     pub(super) sidebar_terminal_split: f32,
     pub(super) sidebar_terminal_split_manual: bool,
     pub(super) sidebar_terminal_size: Option<(u16, u16)>,
-    pub(super) sidebar_terminal_reported: Option<(String, u16, u16, bool)>,
+    pub(super) slots_reported: std::collections::BTreeMap<&'static str, (String, u16, u16, bool)>,
     pub(super) agent_panel_sort_manual: bool,
     pub(super) last_sidebar_divider_click: Option<std::time::Instant>,
     pub(super) chrome_drag: Option<ClientChromeDrag>,
@@ -1083,7 +1085,8 @@ impl ClientShellState {
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
             sidebar_terminal_surface: None,
-            sidebar_terminal_focused: false,
+            dock_terminal_surface: None,
+            focused_slot: None,
             sidebar_terminal_split: preferences
                 .sidebar_terminal_split
                 .filter(|split| split.is_finite())
@@ -1091,7 +1094,7 @@ impl ClientShellState {
                 .unwrap_or(0.4),
             sidebar_terminal_split_manual: preferences.sidebar_terminal_split.is_some(),
             sidebar_terminal_size: None,
-            sidebar_terminal_reported: None,
+            slots_reported: Default::default(),
             agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),
             last_sidebar_divider_click: None,
             chrome_drag: None,
@@ -1922,25 +1925,47 @@ impl ClientShellState {
         false
     }
 
-    /// Takes the sidebar terminal's latest surface from the server (fork); `None` when it is
-    /// not running.
-    pub(crate) fn set_sidebar_terminal_surface(
+    /// Takes a plugin slot's latest surface from the server (fork); `None` when it is not
+    /// running.
+    pub(crate) fn set_plugin_slot_surface(
         &mut self,
+        slot: &str,
         surface: Option<crate::protocol::ClientShellPopupSurface>,
     ) {
-        if surface.is_none() {
-            self.sidebar_terminal_focused = false;
+        let (name, target) = match slot {
+            "sidebar" => ("sidebar", &mut self.sidebar_terminal_surface),
+            "dock" => ("dock", &mut self.dock_terminal_surface),
+            _ => return,
+        };
+        if surface.is_none() && self.focused_slot == Some(name) {
+            self.focused_slot = None;
         }
-        self.sidebar_terminal_surface = surface;
+        *target = surface;
     }
 
-    /// Reports the sidebar terminal's size and focus to the server when they changed since the
-    /// last report to this server boot (fork). Called on the client's timer, so a resize, a
-    /// drag or a reconnect reaches the server within a tick.
+    /// The method that reports a plugin slot's size and focus, or asks for a reload (fork).
+    pub(super) fn plugin_slot_method(
+        &self,
+        slot: &str,
+        (cols, rows): (u16, u16),
+        reload: bool,
+    ) -> crate::api::schema::Method {
+        crate::api::schema::Method::ClientShellPluginSlotSet(
+            crate::api::schema::ClientShellPluginSlotSetParams {
+                slot: slot.to_owned(),
+                cols,
+                rows,
+                focused: self.focused_slot == Some(slot),
+                reload,
+            },
+        )
+    }
+
+    /// Reports each plugin slot's size and focus to the server when they changed since the
+    /// last report to this server boot (fork): the sidebar slot's size is the client's; the
+    /// dock's the server works out itself. Called on the client's timer, so a resize, a drag or
+    /// a reconnect reaches the server within a tick.
     pub(crate) fn tick_sidebar_terminal_report(&mut self, outcome: &mut ClientShellInput) {
-        let Some((cols, rows)) = self.sidebar_terminal_size else {
-            return;
-        };
         let Some(boot_id) = self
             .snapshot
             .as_deref()
@@ -1948,26 +1973,37 @@ impl ClientShellState {
         else {
             return;
         };
-        let report = (boot_id, cols, rows, self.sidebar_terminal_focused);
-        if self.sidebar_terminal_reported.as_ref() == Some(&report) {
-            return;
-        }
-        let method = crate::api::schema::Method::ClientShellSidebarTerminalSet(
-            crate::api::schema::ClientShellSidebarTerminalSetParams {
-                cols,
-                rows,
-                focused: self.sidebar_terminal_focused,
-            },
-        );
-        // Quietly skip a server that does not know the method, or one not yet reachable.
-        if !self.endpoint_is_online(&self.active_endpoint_id)
-            || !self.supports_endpoint_method(&method)
-        {
-            return;
-        }
-        if self.push_endpoint_method_with_kind(method, super::PendingEndpointKind::Generic, outcome)
-        {
-            self.sidebar_terminal_reported = Some(report);
+        let slots = [
+            ("sidebar", self.sidebar_terminal_size),
+            ("dock", self.dock_terminal_surface.as_ref().map(|_| (0, 0))),
+        ];
+        for (slot, size) in slots {
+            let Some(size) = size else {
+                continue;
+            };
+            let report = (
+                boot_id.clone(),
+                size.0,
+                size.1,
+                self.focused_slot == Some(slot),
+            );
+            if self.slots_reported.get(slot) == Some(&report) {
+                continue;
+            }
+            let method = self.plugin_slot_method(slot, size, false);
+            // Quietly skip a server that does not know the method, or one not yet reachable.
+            if !self.endpoint_is_online(&self.active_endpoint_id)
+                || !self.supports_endpoint_method(&method)
+            {
+                return;
+            }
+            if self.push_endpoint_method_with_kind(
+                method,
+                super::PendingEndpointKind::Generic,
+                outcome,
+            ) {
+                self.slots_reported.insert(slot, report);
+            }
         }
     }
 

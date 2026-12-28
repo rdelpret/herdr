@@ -19,10 +19,10 @@ mod creation;
 mod custom_commands;
 mod git_refresh;
 mod ids;
+pub(crate) mod plugin_slots;
 mod popup;
 mod runtime;
 mod session;
-mod sidebar_terminal;
 pub mod state;
 mod tab_bar_status;
 mod terminal_targets;
@@ -541,7 +541,13 @@ impl App {
             pane_scrollbars: config.ui.pane_scrollbars,
             pane_gaps: config.ui.pane_gaps,
             show_agent_labels_on_pane_borders: config.ui.show_agent_labels_on_pane_borders,
-            dock: crate::dock::Dock::load(config.ui.dock),
+            dock: {
+                // A program in the dock's slot replaces the built-in dashboard.
+                let mut dock =
+                    crate::dock::Dock::load(config.ui.dock || !config.ui.dock_terminal.is_empty());
+                dock.native = config.ui.dock_terminal.is_empty();
+                dock
+            },
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: String::new(),
             reveal_hidden_cursor_for_cjk_ime: config.experimental.reveal_hidden_cursor_for_cjk_ime,
@@ -570,11 +576,10 @@ impl App {
             ),
             plugin_panes: std::collections::HashMap::new(),
             popup_pane: None,
-            sidebar_terminal: None,
-            sidebar_terminal_config: crate::app::sidebar_terminal::SidebarTerminalConfig {
-                argv: config.ui.sidebar_terminal.clone(),
-                ..Default::default()
-            },
+            plugin_slots: crate::app::plugin_slots::PluginSlots::new(
+                config.ui.sidebar_terminal.clone(),
+                config.ui.dock_terminal.clone(),
+            ),
             plugin_command_logs: Vec::new(),
             next_plugin_command_log_id: 1,
             plugin_commands_in_flight: 0,
@@ -913,13 +918,9 @@ impl App {
                 self.state.pane_outer_borders = config.ui.pane_outer_borders;
                 self.state.pane_scrollbars = config.ui.pane_scrollbars;
                 self.state.pane_gaps = config.ui.pane_gaps;
-                self.state.dock.enabled = config.ui.dock;
-                if self.state.sidebar_terminal_config.argv != config.ui.sidebar_terminal {
-                    // A new program: stop the old one; the next timer tick starts this one.
-                    self.state.sidebar_terminal_config.argv = config.ui.sidebar_terminal.clone();
-                    self.close_sidebar_terminal();
-                    self.state.sidebar_terminal_config.exited_at = None;
-                }
+                self.state.dock.enabled = config.ui.dock || !config.ui.dock_terminal.is_empty();
+                self.state.dock.native = config.ui.dock_terminal.is_empty();
+                self.configure_plugin_slots(&config.ui.sidebar_terminal, &config.ui.dock_terminal);
                 self.state.dock.bg = crate::dock::Dock::theme_bg(&config);
                 self.state.dock.start(self.render_dirty.clone());
                 self.state.show_agent_labels_on_pane_borders =

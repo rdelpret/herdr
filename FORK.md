@@ -12,7 +12,7 @@ Three parts, which change together:
 
 | Part | Where | Does |
 |------|-------|------|
-| Patches | `src/` on `tab-colors` | generic hooks: the dock, the sidebar terminal, tab colors and marks from pane tokens, agent sections, hidden spaces |
+| Patches | `src/` on `tab-colors` | generic hooks: the dock, plugin slots, tab colors and marks from pane tokens, agent sections, hidden spaces |
 | quiet-blink plugin | `local/quiet-blink/blink.py` (linked with `herdr plugin link`) | decides every state and drives the hooks through metadata tokens, 8 times a second |
 | Config | `local/config.toml` (`~/.config/herdr/config.toml` is a symlink to it) | sidebar rows and color rules, sections, theme, `ui.dock` |
 
@@ -42,17 +42,21 @@ owns the meaning. Prefer changing the plugin or config; patch `src/` only for a 
   `custom:sidebar-drop`; `pane.report_metadata` was added to the client shell's methods
   and its shape frozen in `client_commands.rs`). Clicking a header rolls it up, saved with
   the sidebar's collapsed groups as `agent-section:<name>`.
-- **Sidebar terminal** (`src/app/sidebar_terminal.rs`, `ui.sidebar_terminal = [argv]`): one
-  server-owned terminal outside every tab, like the popup but always on (spawned on the first
-  size a client reports, respawned 3s after it exits, gone on live handoff until the next
-  report). Clients draw it at the bottom of the sidebar under a draggable divider
-  (`sidebar_terminal_split` in the chrome preferences). Its surface is sent as its own
-  endpoint control `endpoint.sidebar-terminal.v1` (JSON `ClientShellPopupSurface`) after
-  every render attempt, not in the frozen pane surface. Input reuses the popup's message
-  with its terminal id; clients report size and focus with
-  `client_shell.sidebar_terminal.set`. A click gives it the keyboard (prefix and bindings
-  still work), a click elsewhere takes it back. Robbie runs Sample Digger
-  (`~/github.com/rdelpret/crate/bin/crate`, compact under 72 columns) there.
+- **Plugin slots** (`src/app/plugin_slots.rs`): always-on terminals outside every tab, like
+  the popup but always on, each running a program from the config: `ui.sidebar_terminal`
+  (bottom of the sidebar, under a draggable divider kept as `sidebar_terminal_split` in the
+  chrome preferences) and `ui.dock_terminal` (the dock's rows under its border; it replaces
+  the built-in dashboard, which stays as the fallback for `ui.dock` alone). A slot spawns
+  once its size is known (the sidebar's from a client report, the dock's from the server's
+  geometry), respawns 3s after its program exits, and is gone on live handoff until then.
+  Its surface is sent as its own endpoint control `endpoint.plugin-slot.v1` (JSON
+  `EndpointPluginSlot {slot, surface}`) after every render attempt, not in the frozen pane
+  surface. Input reuses the popup's message with the slot's terminal id; clients report size
+  and focus, and ask for a restart, with `client_shell.plugin_slot.set`. A click gives a slot
+  the keyboard (prefix and bindings still work), a click elsewhere takes it back, and a
+  right-click restarts its program (so a rebuilt binary loads). Robbie runs Sample Digger
+  (`~/github.com/rdelpret/crate/bin/crate`) in the sidebar and lltop
+  (`~/github.com/rdelpret/lltop/lltop`) in the dock.
 - **Hidden spaces** (`src/client/shell/sidebar.rs`): a space with a non-empty `hidden`
   workspace token leaves the list and navigation, unless focused.
 

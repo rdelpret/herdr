@@ -938,9 +938,9 @@ impl ClientShellState {
         if self.popup_pending {
             return;
         }
-        // The sidebar terminal (fork): its divider drags; a click in it gives it the keyboard
-        // and the mouse goes to its program like a pane's; a click anywhere else takes the
-        // keyboard back.
+        // Plugin slots (fork): the sidebar slot's divider drags; a click in a slot gives it
+        // the keyboard and the mouse goes to its program like a pane's; a right-click restarts
+        // the program; a click anywhere else takes the keyboard back.
         if self.chrome_drag.is_none() {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && super::contains(self.hits.sidebar_terminal_divider, point)
@@ -949,43 +949,57 @@ impl ClientShellState {
                 self.set_sidebar_terminal_from_row(mouse.row, outcome);
                 return;
             }
-            if let Some(hit) = self.hits.sidebar_terminal.clone() {
-                if super::contains(hit.inner_rect, point) {
-                    match mouse.kind {
-                        MouseEventKind::Down(button) => {
-                            if !self.sidebar_terminal_focused {
-                                self.sidebar_terminal_focused = true;
-                                outcome.repaint = true;
-                            }
-                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
-                            if hit.mouse_reporting {
-                                self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
-                                    last_position: self.pane_mouse_position(&hit, mouse),
-                                    hit,
-                                    button,
-                                    stripped_modifiers: crossterm::event::KeyModifiers::empty(),
-                                    last_event: mouse,
-                                });
-                            }
+            let slots = [
+                ("sidebar", self.hits.sidebar_terminal.clone()),
+                ("dock", self.hits.dock_terminal.clone()),
+            ];
+            let mut clicked_outside = false;
+            for (slot, hit) in slots {
+                let Some(hit) = hit else {
+                    continue;
+                };
+                if !super::contains(hit.inner_rect, point) {
+                    clicked_outside |= matches!(mouse.kind, MouseEventKind::Down(_));
+                    continue;
+                }
+                match mouse.kind {
+                    // A right-click restarts the slot's program (and so a rebuilt binary).
+                    MouseEventKind::Down(MouseButton::Right) => {
+                        let method = self.plugin_slot_method(slot, (0, 0), true);
+                        self.push_endpoint_method(method, outcome);
+                    }
+                    MouseEventKind::Down(button) => {
+                        if self.focused_slot != Some(slot) {
+                            self.focused_slot = Some(slot);
+                            outcome.repaint = true;
                         }
-                        MouseEventKind::Moved if hit.mouse_reporting => {
-                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
-                        }
-                        MouseEventKind::ScrollUp
-                        | MouseEventKind::ScrollDown
-                        | MouseEventKind::ScrollLeft
-                        | MouseEventKind::ScrollRight => {
-                            self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
-                        }
-                        MouseEventKind::Up(_) | MouseEventKind::Drag(_) | MouseEventKind::Moved => {
+                        self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                        if hit.mouse_reporting {
+                            self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
+                                last_position: self.pane_mouse_position(&hit, mouse),
+                                hit,
+                                button,
+                                stripped_modifiers: crossterm::event::KeyModifiers::empty(),
+                                last_event: mouse,
+                            });
                         }
                     }
-                    return;
+                    MouseEventKind::Moved if hit.mouse_reporting => {
+                        self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                    }
+                    MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+                    | MouseEventKind::ScrollLeft
+                    | MouseEventKind::ScrollRight => {
+                        self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
+                    }
+                    MouseEventKind::Up(_) | MouseEventKind::Drag(_) | MouseEventKind::Moved => {}
                 }
-                if matches!(mouse.kind, MouseEventKind::Down(_)) && self.sidebar_terminal_focused {
-                    self.sidebar_terminal_focused = false;
-                    outcome.repaint = true;
-                }
+                return;
+            }
+            if clicked_outside && self.focused_slot.is_some() {
+                self.focused_slot = None;
+                outcome.repaint = true;
             }
         }
         if let Some(hit) = self.hits.popup.clone() {

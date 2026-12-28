@@ -2113,10 +2113,11 @@ async fn run_client_loop(
                                 }
                                 continue;
                             }
-                            Ok(endpoint::EndpointControlMessage::SidebarTerminal(surface)) => {
+                            Ok(endpoint::EndpointControlMessage::PluginSlot(slot)) => {
                                 if let Some(shell) = state.shell.as_mut() {
                                     if shell.endpoint_is_active(&endpoint_id) {
-                                        shell.set_sidebar_terminal_surface(surface.map(|s| *s));
+                                        let slot = *slot;
+                                        shell.set_plugin_slot_surface(&slot.slot, slot.surface);
                                         if let Some(frame) = shell
                                             .compose(state.reported_size.0, state.reported_size.1)
                                         {

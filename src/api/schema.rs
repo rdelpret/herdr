@@ -71,8 +71,8 @@ pub enum Method {
     ClientWindowTitleSet(ClientWindowTitleSetParams),
     #[serde(rename = "client.window_title.clear")]
     ClientWindowTitleClear(EmptyParams),
-    #[serde(rename = "client_shell.sidebar_terminal.set")]
-    ClientShellSidebarTerminalSet(ClientShellSidebarTerminalSetParams),
+    #[serde(rename = "client_shell.plugin_slot.set")]
+    ClientShellPluginSlotSet(ClientShellPluginSlotSetParams),
     #[serde(rename = "client_shell.surface.set")]
     ClientShellSurfaceSet(ClientShellSurfaceSetParams),
     #[serde(rename = "session.snapshot")]

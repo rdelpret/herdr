@@ -442,35 +442,43 @@ impl HeadlessServer {
         })
     }
 
-    /// Sends each shell client the sidebar terminal's surface when it changed since the last
-    /// one it got (fork), as its own endpoint control.
-    pub(super) fn stream_sidebar_terminal(&mut self) {
-        let surface = crate::server::client_shell::render_sidebar_terminal_surface(&self.app);
-        let targets = self
-            .clients
-            .iter()
-            .filter(|(_, client)| {
-                client.is_active_shell_client() && client.sidebar_terminal_sent != surface
-            })
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
-        if targets.is_empty() {
-            return;
-        }
-        let Ok(data) = serde_json::to_string(&surface) else {
-            return;
-        };
-        for client_id in targets {
-            if let Some(client) = self.clients.get_mut(&client_id) {
-                client.sidebar_terminal_sent = surface.clone();
+    /// Sends each shell client every plugin slot's surface that changed since the last one it
+    /// got (fork), each as its own endpoint control.
+    pub(super) fn stream_plugin_slots(&mut self) {
+        for slot in crate::app::plugin_slots::PluginSlot::ALL {
+            let name = slot.name();
+            let surface = crate::server::client_shell::render_plugin_slot_surface(&self.app, slot);
+            let targets = self
+                .clients
+                .iter()
+                .filter(|(_, client)| {
+                    // Nothing sent yet counts as "not running", so an unused slot sends nothing.
+                    client.is_active_shell_client()
+                        && client.plugin_slots_sent.get(name).cloned().flatten() != surface
+                })
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>();
+            if targets.is_empty() {
+                continue;
             }
-            self.send_to_client(
-                client_id,
-                ServerMessage::EndpointControl {
-                    kind: crate::protocol::endpoint::SIDEBAR_TERMINAL_KIND.into(),
-                    data: data.clone(),
-                },
-            );
+            let Ok(data) = serde_json::to_string(&crate::protocol::endpoint::EndpointPluginSlot {
+                slot: name.to_owned(),
+                surface: surface.clone(),
+            }) else {
+                continue;
+            };
+            for client_id in targets {
+                if let Some(client) = self.clients.get_mut(&client_id) {
+                    client.plugin_slots_sent.insert(name, surface.clone());
+                }
+                self.send_to_client(
+                    client_id,
+                    ServerMessage::EndpointControl {
+                        kind: crate::protocol::endpoint::PLUGIN_SLOT_KIND.into(),
+                        data: data.clone(),
+                    },
+                );
+            }
         }
     }
 

@@ -47,6 +47,12 @@ pub(crate) struct Dock {
     pub(crate) bg: Option<Color>,
     /// The dock's height, its border included.
     pub(crate) rows: u16,
+    /// Whether the dock draws the built-in dashboard; when a program runs in the dock's plugin
+    /// slot (`ui.dock_terminal`) the dock only keeps its rows and border, and clients draw
+    /// that program's terminal below the border.
+    pub(crate) native: bool,
+    /// The full pane area's width the last time the dock was laid out, for the slot's size.
+    last_area_width: AtomicU16,
     /// The full pane area's height the last time the dock was laid out, so a drag ratio can be
     /// turned into rows.
     last_area_height: AtomicU16,
@@ -59,8 +65,24 @@ impl Dock {
         Self {
             enabled,
             rows: DEFAULT_ROWS,
+            native: true,
             ..Self::default()
         }
+    }
+
+    /// The size of the dock's plugin slot below its border (cols, rows), from the last layout.
+    pub(crate) fn terminal_size(&self) -> Option<(u16, u16)> {
+        if !self.enabled || self.native {
+            return None;
+        }
+        let height = self.last_area_height.load(Ordering::Relaxed);
+        let width = self.last_area_width.load(Ordering::Relaxed);
+        if height < MIN_ROWS + MIN_TAB_ROWS || width == 0 {
+            return None;
+        }
+        let rows = self.rows.clamp(MIN_ROWS, height - MIN_TAB_ROWS);
+        let content = rows.saturating_sub(GAP_ROWS + 1);
+        (content > 0).then_some((width, content))
     }
 
     /// A dock with the height last dragged to, kept in the session data directory.
@@ -98,6 +120,7 @@ impl Dock {
             return (area, None);
         }
         self.last_area_height.store(area.height, Ordering::Relaxed);
+        self.last_area_width.store(area.width, Ordering::Relaxed);
         let rows = self.rows.clamp(MIN_ROWS, area.height - MIN_TAB_ROWS);
         let tabs = Rect::new(area.x, area.y, area.width, area.height - rows);
         let dock = Rect::new(area.x, area.y + tabs.height, area.width, rows);
@@ -121,7 +144,7 @@ impl Dock {
 
     /// Starts the collector once; it asks for a redraw after every reading.
     pub(crate) fn start(&self, render: Arc<crate::render_signal::RenderSignal>) {
-        if !self.enabled || self.started.swap(true, Ordering::AcqRel) {
+        if !self.enabled || !self.native || self.started.swap(true, Ordering::AcqRel) {
             return;
         }
         let data = self.data.clone();
@@ -163,11 +186,15 @@ impl Dock {
 
     /// Draws the dock into `rect` of `buf`.
     pub(crate) fn render(&self, buf: &mut Buffer, rect: Rect) {
-        let data = self
-            .data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        render_dock(buf, rect, &data, now_ms());
+        if self.native {
+            let data = self
+                .data
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            render_dock(buf, rect, &data, now_ms());
+        } else {
+            render_slot_frame(buf, rect);
+        }
         // Fill only what has no background of its own, so the title badge keeps its color.
         if let Some(bg) = self.bg {
             for y in rect.y..rect.bottom() {
@@ -835,6 +862,26 @@ fn put(buf: &mut Buffer, x: u16, y: u16, width: u16, spans: &[(String, Style)]) 
         }
         let (next, _) = buf.set_stringn(col, y, text, usize::from(end - col), *style);
         col = next;
+    }
+}
+
+/// The dock around its plugin slot: blank rows, the gap, and the border, which is the drag
+/// handle; the client draws the slot's terminal over the rows below it.
+fn render_slot_frame(buf: &mut Buffer, rect: Rect) {
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            buf[(x, y)].reset();
+        }
+    }
+    if rect.height > GAP_ROWS {
+        let line = "─".repeat(usize::from(rect.width));
+        buf.set_stringn(
+            rect.x,
+            rect.y + GAP_ROWS,
+            line,
+            usize::from(rect.width),
+            fg(BORDER),
+        );
     }
 }
 

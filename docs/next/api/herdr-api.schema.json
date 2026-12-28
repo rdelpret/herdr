@@ -1695,10 +1695,11 @@
           ],
           "type": "object"
         },
-        "ClientShellSidebarTerminalSetParams": {
-          "description": "Reports the size of the sidebar terminal's region in the requesting client shell, in\ncells, and whether it has the keyboard there (fork).",
+        "ClientShellPluginSlotSetParams": {
+          "description": "Reports a plugin slot's region in the requesting client shell (fork): its size in cells\n(the sidebar's; zero leaves a size the server knows alone), whether it has the keyboard\nthere, and a request to restart its program.",
           "properties": {
             "cols": {
+              "default": 0,
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
@@ -1708,16 +1709,23 @@
               "default": false,
               "type": "boolean"
             },
+            "reload": {
+              "default": false,
+              "type": "boolean"
+            },
             "rows": {
+              "default": 0,
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
               "type": "integer"
+            },
+            "slot": {
+              "type": "string"
             }
           },
           "required": [
-            "cols",
-            "rows"
+            "slot"
           ],
           "type": "object"
         },
@@ -4918,11 +4926,11 @@
         {
           "properties": {
             "method": {
-              "const": "client_shell.sidebar_terminal.set",
+              "const": "client_shell.plugin_slot.set",
               "type": "string"
             },
             "params": {
-              "$ref": "#/schemas/request/$defs/ClientShellSidebarTerminalSetParams"
+              "$ref": "#/schemas/request/$defs/ClientShellPluginSlotSetParams"
             }
           },
           "required": [
