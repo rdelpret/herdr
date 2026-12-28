@@ -128,11 +128,15 @@ impl Dock {
         let spawned = crate::thread_spawn::spawn_named("herdr-dock", move || {
             let mut tick: u64 = 0;
             let mut windows = None;
+            let mut transcripts = ClaudeTranscripts::default();
             loop {
                 if tick % 3 == 0 {
                     windows = open_windows();
+                    transcripts.scan();
                 }
-                let snapshot = collect(windows.clone());
+                let mut snapshot = collect(windows.clone());
+                transcripts.read_new();
+                snapshot.merge_claude(&transcripts);
                 {
                     let mut data = data
                         .lock()
@@ -188,8 +192,24 @@ struct Snapshot {
     turns: Vec<Turn>,
     db_err: Option<String>,
     windows: Option<HashMap<String, usize>>,
+    /// Claude Code sessions open now, by session id (`~/.claude/sessions`).
+    claude_open: HashSet<String>,
     gpu: Option<u8>,
     mem: Option<(u64, u64)>,
+}
+
+impl Snapshot {
+    /// Adds the local model's replies from Claude Code (`claude-local`) to OpenCode's, newest
+    /// first.
+    fn merge_claude(&mut self, transcripts: &ClaudeTranscripts) {
+        self.turns.extend(transcripts.turns());
+        self.turns.sort_by_key(|t| std::cmp::Reverse(t.created()));
+        self.turns.truncate(400);
+        self.claude_open = claude_open_sessions();
+        if !self.turns.is_empty() {
+            self.db_err = None; // one source is enough to show
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, serde::Deserialize)]
@@ -208,9 +228,21 @@ struct Loaded {
     expires_at: String,
 }
 
-/// One assistant reply OpenCode recorded, with the timings it stamps (ms since the epoch).
+/// Which agent made a reply.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Via {
+    #[default]
+    OpenCode,
+    /// Claude Code pointed at the local model (the `claude-local` wrapper).
+    ClaudeLocal,
+}
+
+/// One assistant reply, with its timings (ms since the epoch): OpenCode stamps them in its
+/// database; for Claude Code they come from its transcript.
 #[derive(Debug, Default, Clone, serde::Deserialize)]
 struct Turn {
+    #[serde(skip)]
+    via: Via,
     #[serde(default)]
     sid: String,
     #[serde(default)]
@@ -282,6 +314,232 @@ impl Turn {
             &self.title
         }
     }
+}
+
+/// Claude Code's transcripts (`~/.claude/projects/<dir>/<session>.jsonl`), read a few new lines
+/// at a time, kept as the replies the local model gave. A reply is an `api-request` line (when
+/// it was sent) and the `assistant` lines after it (each output block as it finishes, with the
+/// model, usage and stop reason), so its timings are per block rather than per token.
+#[derive(Default)]
+struct ClaudeTranscripts {
+    files: HashMap<std::path::PathBuf, TranscriptState>,
+}
+
+#[derive(Default)]
+struct TranscriptState {
+    offset: u64,
+    partial: String,
+    cwd: String,
+    turns: VecDeque<Turn>,
+    pending: Option<Turn>,
+    /// The pending reply turned out to be from a Claude model, not the local one.
+    pending_remote: bool,
+}
+
+/// Transcripts untouched for longer are left alone.
+const TRANSCRIPT_MAX_AGE: Duration = Duration::from_secs(6 * 3600);
+const TRANSCRIPT_TURNS: usize = 200;
+
+impl ClaudeTranscripts {
+    /// Finds the transcripts written to lately and forgets the rest.
+    fn scan(&mut self) {
+        let root = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join(".claude/projects");
+        let Ok(dirs) = std::fs::read_dir(root) else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for dir in dirs.flatten() {
+            let Ok(entries) = std::fs::read_dir(dir.path()) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let fresh = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age < TRANSCRIPT_MAX_AGE);
+                if fresh {
+                    seen.insert(path.clone());
+                    self.files.entry(path).or_default();
+                }
+            }
+        }
+        self.files.retain(|path, _| seen.contains(path));
+    }
+
+    /// Reads what was appended to each transcript since the last call.
+    fn read_new(&mut self) {
+        for (path, state) in &mut self.files {
+            let Ok(mut file) = std::fs::File::open(path) else {
+                continue;
+            };
+            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            if len < state.offset {
+                *state = TranscriptState::default(); // rewritten: start over
+            }
+            if len == state.offset {
+                continue;
+            }
+            use std::io::Seek;
+            if file.seek(std::io::SeekFrom::Start(state.offset)).is_err() {
+                continue;
+            }
+            let mut chunk = Vec::new();
+            if file.read_to_end(&mut chunk).is_err() {
+                continue;
+            }
+            state.offset += chunk.len() as u64;
+            state.partial.push_str(&String::from_utf8_lossy(&chunk));
+            let text = std::mem::take(&mut state.partial);
+            let mut lines = text.split('\n').peekable();
+            while let Some(line) = lines.next() {
+                if lines.peek().is_none() {
+                    state.partial = line.to_string(); // an unfinished last line waits
+                    break;
+                }
+                state.read_line(line);
+            }
+        }
+    }
+
+    fn turns(&self) -> Vec<Turn> {
+        self.files
+            .values()
+            .flat_map(|state| state.turns.iter().chain(state.pending_local()).cloned())
+            .collect()
+    }
+}
+
+impl TranscriptState {
+    fn pending_local(&self) -> Option<&Turn> {
+        self.pending
+            .as_ref()
+            .filter(|t| !self.pending_remote && !t.model.is_empty())
+    }
+
+    fn finish_pending(&mut self) {
+        if let Some(turn) = self.pending.take() {
+            if !self.pending_remote && !turn.model.is_empty() {
+                self.turns.push_back(turn);
+                while self.turns.len() > TRANSCRIPT_TURNS {
+                    self.turns.pop_front();
+                }
+            }
+        }
+        self.pending_remote = false;
+    }
+
+    fn read_line(&mut self, line: &str) {
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
+            return;
+        };
+        if let Some(cwd) = row.get("cwd").and_then(|v| v.as_str()) {
+            self.cwd = cwd.to_string();
+        }
+        let at = row
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .and_then(parse_rfc3339_ms);
+        let sid = row
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        match row.get("type").and_then(|v| v.as_str()) {
+            Some("api-request") => {
+                self.finish_pending();
+                self.pending = Some(Turn {
+                    via: Via::ClaudeLocal,
+                    sid,
+                    dir: self.cwd.clone(),
+                    created: at,
+                    ..Turn::default()
+                });
+            }
+            Some("assistant") => {
+                let Some(message) = row.get("message") else {
+                    return;
+                };
+                let model = message.get("model").and_then(|v| v.as_str()).unwrap_or("");
+                let pending = self.pending.get_or_insert_with(|| Turn {
+                    via: Via::ClaudeLocal,
+                    sid,
+                    dir: self.cwd.clone(),
+                    created: at,
+                    ..Turn::default()
+                });
+                if model.starts_with("claude") || model.starts_with('<') {
+                    self.pending_remote = true;
+                    return;
+                }
+                pending.model = model.to_string();
+                if pending.dir.is_empty() {
+                    pending.dir = self.cwd.clone();
+                }
+                pending.first = pending.first.or(at);
+                let usage = message.get("usage");
+                let num = |key: &str| usage.and_then(|u| u.get(key)).and_then(|v| v.as_u64());
+                if let Some(out) = num("output_tokens") {
+                    pending.output = Some(pending.output.unwrap_or(0).max(out));
+                }
+                if let Some(input) = num("input_tokens") {
+                    pending.input = Some(input);
+                }
+                let cache = num("cache_read_input_tokens").unwrap_or(0)
+                    + num("cache_creation_input_tokens").unwrap_or(0);
+                if cache > 0 {
+                    pending.cache = Some(cache);
+                }
+                if let Some(stop) = message.get("stop_reason").and_then(|v| v.as_str()) {
+                    pending.finish = match stop {
+                        "end_turn" | "stop_sequence" => "stop",
+                        "tool_use" => "tool-calls",
+                        "max_tokens" => "length",
+                        other => other,
+                    }
+                    .to_string();
+                    pending.completed = at;
+                    pending.streamed = at;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Claude Code sessions whose process is alive, from `~/.claude/sessions/<pid>.json`.
+fn claude_open_sessions() -> HashSet<String> {
+    let dir = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".claude/sessions");
+    let mut open = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return open;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(session) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let pid = session.get("pid").and_then(|v| v.as_i64()).unwrap_or(0) as libc::pid_t;
+        // SAFETY: kill with signal 0 only checks that the process exists.
+        let alive = pid > 0 && unsafe { libc::kill(pid, 0) } == 0;
+        if let (true, Some(sid)) = (alive, session.get("sessionId").and_then(|v| v.as_str())) {
+            open.insert(sid.to_string());
+        }
+    }
+    open
 }
 
 fn rows_path() -> std::path::PathBuf {
@@ -794,15 +1052,19 @@ fn active_sessions(snap: &Snapshot, now: i64) -> Vec<(Turn, bool)> {
         if !seen.insert(t.sid.clone()) {
             continue;
         }
-        let open = match windows.as_mut() {
-            Some(windows) => match windows.get_mut(&t.dir) {
-                Some(n) if *n > 0 => {
-                    *n -= 1;
-                    true
-                }
-                _ => false,
-            },
-            None => t.completed.unwrap_or(0) >= cutoff,
+        let open = if t.via == Via::ClaudeLocal {
+            snap.claude_open.contains(&t.sid)
+        } else {
+            match windows.as_mut() {
+                Some(windows) => match windows.get_mut(&t.dir) {
+                    Some(n) if *n > 0 => {
+                        *n -= 1;
+                        true
+                    }
+                    _ => false,
+                },
+                None => t.completed.unwrap_or(0) >= cutoff,
+            }
         };
         if open || !t.done() {
             out.push((t.clone(), open));
@@ -862,13 +1124,19 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
                 ),
             ]
         };
+        // A Claude Code session says so; OpenCode's are the default.
+        let via = match t.via {
+            Via::ClaudeLocal => " · claude-local",
+            Via::OpenCode => "",
+        };
         // The session's name gives way to its state when the column is narrow.
-        let room = width.saturating_sub(1 + 2 + line_width(&state));
+        let room = width.saturating_sub(1 + 2 + via.width() + line_width(&state));
         let mut head: Line = vec![
             (
                 truncate(t.place(), room.max(8)),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
+            (via.into(), dim()),
             ("  ".into(), Style::default()),
         ];
         head.extend(state);
@@ -1051,6 +1319,23 @@ fn local_hms(unix: i64) -> String {
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// Milliseconds since the epoch from an RFC 3339 time, keeping its fraction.
+fn parse_rfc3339_ms(s: &str) -> Option<i64> {
+    let secs = parse_rfc3339(s)?;
+    let frac: String = s
+        .get(19..)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .map(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+    let ms = format!("{frac:0<3}").parse::<i64>().unwrap_or(0);
+    Some(secs * 1000 + ms)
+}
+
 /// Unix seconds from an RFC 3339 time such as Ollama's `2026-12-27T20:36:47.338726-07:00`.
 fn parse_rfc3339(s: &str) -> Option<i64> {
     let num = |range: std::ops::Range<usize>| s.get(range)?.parse::<i64>().ok();
@@ -1217,6 +1502,32 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_transcript_becomes_local_replies_and_skips_claude_models() {
+        let mut state = TranscriptState::default();
+        for line in [
+            r#"{"type":"user","cwd":"/w/rea-ga","sessionId":"s1","timestamp":"2026-12-28T05:04:07.525Z"}"#,
+            r#"{"type":"api-request","sessionId":"s1","timestamp":"2026-12-28T05:04:07.548Z"}"#,
+            r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:04:10.000Z","message":{"model":"qwen4:35b-a3b","stop_reason":null,"usage":{"input_tokens":4,"output_tokens":5,"cache_read_input_tokens":11996}}}"#,
+            r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:04:20.906Z","message":{"model":"qwen4:35b-a3b","stop_reason":"tool_use","usage":{"input_tokens":4,"output_tokens":120,"cache_read_input_tokens":11996}}}"#,
+            r#"{"type":"api-request","sessionId":"s1","timestamp":"2026-12-28T05:05:00.000Z"}"#,
+            r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:05:02.000Z","message":{"model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"output_tokens":9}}}"#,
+            r#"{"type":"api-request","sessionId":"s1","timestamp":"2026-12-28T05:06:00.000Z"}"#,
+        ] {
+            state.read_line(line);
+        }
+        let turn = &state.turns[0];
+        assert_eq!(state.turns.len(), 1, "the Claude model's reply is left out");
+        assert_eq!(turn.via, Via::ClaudeLocal);
+        assert_eq!(turn.place(), "rea-ga");
+        assert_eq!(turn.finish, "tool-calls");
+        assert_eq!(turn.ttft_ms(), 2452);
+        assert_eq!(turn.output, Some(120));
+        assert_eq!(turn.context(), 12000);
+        // The request still waiting has no model yet, so it is not shown.
+        assert!(state.pending_local().is_none());
+    }
+
+    #[test]
     fn a_turn_without_stream_time_has_no_speed() {
         let turn = Turn {
             created: Some(0),
@@ -1238,8 +1549,19 @@ mod tests {
     #[test]
     #[ignore = "reads this machine's Ollama, OpenCode and GPU"]
     fn print_live() {
+        let mut transcripts = ClaudeTranscripts::default();
+        transcripts.scan();
+        transcripts.read_new();
+        let mut snapshot = collect(open_windows());
+        snapshot.merge_claude(&transcripts);
+        let claude = snapshot
+            .turns
+            .iter()
+            .filter(|t| t.via == Via::ClaudeLocal)
+            .count();
+        println!("claude-local replies: {claude} of {}", snapshot.turns.len());
         let mut data = DockData {
-            snapshot: Some(collect(open_windows())),
+            snapshot: Some(snapshot),
             ..DockData::default()
         };
         data.gpu_history = (0..90)
