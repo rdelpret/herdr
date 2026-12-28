@@ -135,7 +135,9 @@ impl Dock {
                     transcripts.scan();
                 }
                 let mut snapshot = collect(windows.clone());
-                transcripts.read_new();
+                if tick % 2 == 0 {
+                    transcripts.read_new();
+                }
                 snapshot.merge_claude(&transcripts);
                 {
                     let mut data = data
@@ -436,22 +438,56 @@ impl TranscriptState {
     }
 
     fn read_line(&mut self, line: &str) {
-        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
+        // Lines run to megabytes (an api-request carries the whole request, a user line the tool
+        // results), so skip the kinds we do not read before decoding anything, and decode only
+        // the few fields we use.
+        let kind = if line.contains(r#""type":"assistant""#) {
+            "assistant"
+        } else if line.contains(r#""type":"api-request""#) {
+            "api-request"
+        } else {
             return;
         };
-        if let Some(cwd) = row.get("cwd").and_then(|v| v.as_str()) {
-            self.cwd = cwd.to_string();
+        #[derive(serde::Deserialize)]
+        struct Row {
+            #[serde(default)]
+            cwd: Option<String>,
+            #[serde(default)]
+            timestamp: Option<String>,
+            #[serde(default, rename = "sessionId")]
+            session_id: Option<String>,
+            #[serde(default)]
+            message: Option<Message>,
         }
-        let at = row
-            .get("timestamp")
-            .and_then(|v| v.as_str())
-            .and_then(parse_rfc3339_ms);
-        let sid = row
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        match row.get("type").and_then(|v| v.as_str()) {
+        #[derive(serde::Deserialize)]
+        struct Message {
+            #[serde(default)]
+            model: Option<String>,
+            #[serde(default)]
+            stop_reason: Option<String>,
+            #[serde(default)]
+            usage: Option<Usage>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Usage {
+            #[serde(default)]
+            input_tokens: Option<u64>,
+            #[serde(default)]
+            output_tokens: Option<u64>,
+            #[serde(default)]
+            cache_read_input_tokens: Option<u64>,
+            #[serde(default)]
+            cache_creation_input_tokens: Option<u64>,
+        }
+        let Ok(row) = serde_json::from_str::<Row>(line) else {
+            return;
+        };
+        if let Some(cwd) = row.cwd {
+            self.cwd = cwd;
+        }
+        let at = row.timestamp.as_deref().and_then(parse_rfc3339_ms);
+        let sid = row.session_id.unwrap_or_default();
+        match Some(kind) {
             Some("api-request") => {
                 self.finish_pending();
                 self.pending = Some(Turn {
@@ -463,10 +499,10 @@ impl TranscriptState {
                 });
             }
             Some("assistant") => {
-                let Some(message) = row.get("message") else {
+                let Some(message) = row.message else {
                     return;
                 };
-                let model = message.get("model").and_then(|v| v.as_str()).unwrap_or("");
+                let model = message.model.unwrap_or_default();
                 let pending = self.pending.get_or_insert_with(|| Turn {
                     via: Via::ClaudeLocal,
                     sid,
@@ -478,26 +514,26 @@ impl TranscriptState {
                     self.pending_remote = true;
                     return;
                 }
-                pending.model = model.to_string();
+                pending.model = model;
                 if pending.dir.is_empty() {
                     pending.dir = self.cwd.clone();
                 }
                 pending.first = pending.first.or(at);
-                let usage = message.get("usage");
-                let num = |key: &str| usage.and_then(|u| u.get(key)).and_then(|v| v.as_u64());
-                if let Some(out) = num("output_tokens") {
-                    pending.output = Some(pending.output.unwrap_or(0).max(out));
+                if let Some(usage) = message.usage {
+                    if let Some(out) = usage.output_tokens {
+                        pending.output = Some(pending.output.unwrap_or(0).max(out));
+                    }
+                    if let Some(input) = usage.input_tokens {
+                        pending.input = Some(input);
+                    }
+                    let cache = usage.cache_read_input_tokens.unwrap_or(0)
+                        + usage.cache_creation_input_tokens.unwrap_or(0);
+                    if cache > 0 {
+                        pending.cache = Some(cache);
+                    }
                 }
-                if let Some(input) = num("input_tokens") {
-                    pending.input = Some(input);
-                }
-                let cache = num("cache_read_input_tokens").unwrap_or(0)
-                    + num("cache_creation_input_tokens").unwrap_or(0);
-                if cache > 0 {
-                    pending.cache = Some(cache);
-                }
-                if let Some(stop) = message.get("stop_reason").and_then(|v| v.as_str()) {
-                    pending.finish = match stop {
+                if let Some(stop) = message.stop_reason {
+                    pending.finish = match stop.as_str() {
                         "end_turn" | "stop_sequence" => "stop",
                         "tool_use" => "tool-calls",
                         "max_tokens" => "length",
@@ -1507,7 +1543,7 @@ mod tests {
         for line in [
             r#"{"type":"user","cwd":"/w/rea-ga","sessionId":"s1","timestamp":"2026-12-28T05:04:07.525Z"}"#,
             r#"{"type":"api-request","sessionId":"s1","timestamp":"2026-12-28T05:04:07.548Z"}"#,
-            r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:04:10.000Z","message":{"model":"qwen4:35b-a3b","stop_reason":null,"usage":{"input_tokens":4,"output_tokens":5,"cache_read_input_tokens":11996}}}"#,
+            r#"{"type":"assistant","cwd":"/w/rea-ga","sessionId":"s1","timestamp":"2026-12-28T05:04:10.000Z","message":{"model":"qwen4:35b-a3b","stop_reason":null,"usage":{"input_tokens":4,"output_tokens":5,"cache_read_input_tokens":11996}}}"#,
             r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:04:20.906Z","message":{"model":"qwen4:35b-a3b","stop_reason":"tool_use","usage":{"input_tokens":4,"output_tokens":120,"cache_read_input_tokens":11996}}}"#,
             r#"{"type":"api-request","sessionId":"s1","timestamp":"2026-12-28T05:05:00.000Z"}"#,
             r#"{"type":"assistant","sessionId":"s1","timestamp":"2026-12-28T05:05:02.000Z","message":{"model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"output_tokens":9}}}"#,
