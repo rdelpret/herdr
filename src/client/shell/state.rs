@@ -96,6 +96,8 @@ pub(super) struct ShellHitMap {
     pub(super) agents: Vec<(Rect, String)>,
     /// Each agent section's extent (its header and rows) with its name, for dropping onto.
     pub(super) agent_sections: Vec<(Rect, String)>,
+    /// Each agent section's header row, which rolls the section up or opens it.
+    pub(super) agent_section_headers: Vec<(Rect, String)>,
     pub(super) endpoint_agents: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) agent_body: Rect,
     pub(super) agent_scrollbar: Rect,

@@ -437,6 +437,7 @@ pub(crate) fn render_sidebar(
         config,
         state.agent_scroll,
         state.agent_drop_section,
+        state.collapsed_groups,
         hits,
     );
 

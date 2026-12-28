@@ -2214,6 +2214,21 @@ impl ClientShellState {
                 if self.handle_endpoint_agent_click(point, outcome) {
                     return;
                 }
+                // A section header rolls its section up, or opens it again.
+                let header = self
+                    .hits
+                    .agent_section_headers
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(_, name)| super::agent_sidebar::agent_section_key(name));
+                if let Some(key) = header {
+                    if !self.collapsed_groups.remove(&key) {
+                        self.collapsed_groups.insert(key);
+                    }
+                    outcome.repaint = true;
+                    self.persist_chrome_preferences(outcome);
+                    return;
+                }
                 let agent_pane_id = self
                     .hits
                     .agents

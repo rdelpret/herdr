@@ -25,9 +25,19 @@ pub(super) const SECTION_DROP_TOKEN: &str = "section_drop";
 /// The source the client reports a drop under; reporters clear its token through it too.
 pub(super) const SECTION_DROP_SOURCE: &str = "custom:sidebar-drop";
 
+/// The key a rolled-up agent section is kept under among the sidebar's collapsed groups
+/// (saved with the other chrome preferences); no workspace group key looks like it.
+pub(super) fn agent_section_key(name: &str) -> String {
+    format!("agent-section:{name}")
+}
+
 /// One entry of a sectioned agent list: a section's header or an agent under it.
 enum SectionItem {
-    Header { name: String, count: usize },
+    Header {
+        name: String,
+        count: usize,
+        rolled_up: bool,
+    },
     Agent(AgentRow),
 }
 
@@ -70,6 +80,7 @@ pub(super) fn render_agent_panel(
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
     drop_section: Option<&str>,
+    collapsed: &std::collections::HashSet<String>,
     hits: &mut ShellHitMap,
 ) {
     if !render_agent_panel_header(
@@ -84,7 +95,16 @@ pub(super) fn render_agent_panel(
 
     let rows = agent_rows(snapshot, config, None);
     if !config.agents.sections.is_empty() {
-        render_sectioned_agent_list(buffer, area, rows, config, agent_scroll, drop_section, hits);
+        render_sectioned_agent_list(
+            buffer,
+            area,
+            rows,
+            config,
+            agent_scroll,
+            drop_section,
+            collapsed,
+            hits,
+        );
         return;
     }
     render_agent_list(
@@ -108,7 +128,8 @@ pub(super) fn render_agent_panel(
 
 /// The agent list under the configured section headers, in their order, each agent under the
 /// section its token names and any without one after them. Every header shows even when its
-/// section is empty, so there is always somewhere to drop.
+/// section is empty, so there is always somewhere to drop; a rolled-up section shows only its
+/// header and count.
 fn render_sectioned_agent_list(
     buffer: &mut Buffer,
     area: Rect,
@@ -116,6 +137,7 @@ fn render_sectioned_agent_list(
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
     drop_section: Option<&str>,
+    collapsed: &std::collections::HashSet<String>,
     hits: &mut ShellHitMap,
 ) {
     let sections = &config.agents.sections;
@@ -133,15 +155,20 @@ fn render_sectioned_agent_list(
     }
     let mut items = Vec::new();
     for (name, group) in sections.iter().zip(grouped) {
+        let rolled_up = collapsed.contains(&agent_section_key(name));
         items.push(SectionItem::Header {
             name: name.clone(),
             count: group.len(),
+            rolled_up,
         });
-        items.extend(group.into_iter().map(SectionItem::Agent));
+        if !rolled_up {
+            items.extend(group.into_iter().map(SectionItem::Agent));
+        }
     }
     items.extend(rest.into_iter().map(SectionItem::Agent));
 
     hits.agent_sections.clear();
+    hits.agent_section_headers.clear();
     let palette = &config.palette;
     render_agent_list(
         buffer,
@@ -156,8 +183,13 @@ fn render_sectioned_agent_list(
             SectionItem::Agent(row) => row.rows.len(),
         },
         |buffer, rect, item, hits| match item {
-            SectionItem::Header { name, count } => {
+            SectionItem::Header {
+                name,
+                count,
+                rolled_up,
+            } => {
                 hits.agent_sections.push((rect, name.clone()));
+                hits.agent_section_headers.push((rect, name.clone()));
                 let style = if drop_section == Some(name.as_str()) {
                     Style::default()
                         .fg(panel_contrast_fg(palette))
@@ -168,7 +200,8 @@ fn render_sectioned_agent_list(
                         .fg(palette.overlay0)
                         .add_modifier(Modifier::BOLD)
                 };
-                let text = format!(" {name} · {count}");
+                let arrow = if *rolled_up { "▸" } else { "▾" };
+                let text = format!(" {arrow} {name} · {count}");
                 let fill = " ".repeat((rect.width as usize).saturating_sub(display_width(&text)));
                 put_text(
                     buffer,
