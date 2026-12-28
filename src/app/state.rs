@@ -875,6 +875,8 @@ pub struct AppState {
     pub(crate) plugin_panes: std::collections::HashMap<PaneId, PluginPaneRecord>,
     /// Session-modal terminal popup. This is intentionally outside workspace layouts.
     pub(crate) popup_pane: Option<PopupPaneState>,
+    /// The strip under every tab's panes (crate::dock).
+    pub(crate) dock: crate::dock::Dock,
     /// Recent plugin action/event command executions.
     pub(crate) plugin_command_logs: Vec<crate::api::schema::PluginCommandLogInfo>,
     pub(crate) next_plugin_command_log_id: u64,
@@ -937,11 +939,12 @@ impl AppState {
 
     fn new_pane_area(&self) -> Rect {
         let area = self.view.terminal_area;
-        if area.width == 0 || area.height == 0 {
+        let area = if area.width == 0 || area.height == 0 {
             Rect::new(0, 0, self.headless_size.0, self.headless_size.1)
         } else {
             area
-        }
+        };
+        self.dock.split(area).0
     }
 
     /// Returns true when the given (workspace, tab, pane) refers to the
@@ -1077,6 +1080,7 @@ impl AppState {
             pane_scrollbars: true,
             pane_gaps: false,
             show_agent_labels_on_pane_borders: false,
+            dock: crate::dock::Dock::new(false),
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),
             reveal_hidden_cursor_for_cjk_ime: false,

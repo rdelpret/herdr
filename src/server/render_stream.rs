@@ -563,6 +563,9 @@ pub(crate) fn render_tab_surface_virtual(
     terminal
         .draw(|frame| {
             crate::ui::render_tab_surface(app_state, terminal_runtimes, surface, frame);
+            if let (_, Some(dock)) = app_state.dock.split(area) {
+                app_state.dock.render(frame.buffer_mut(), dock);
+            }
         })
         .expect("render to TestBackend should never fail");
 

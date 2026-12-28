@@ -234,6 +234,7 @@ impl App {
         if !params.ratio.is_finite() {
             return encode_error(id, "invalid_ratio", "ratio must be finite");
         }
+        let dock_drag = crate::dock::is_dock_split_path(&params.path);
         let Some((ws_idx, tab_idx)) = self.resolve_layout_export_target(&LayoutExportParams {
             tab_id: params.tab_id,
             pane_id: params.pane_id,
@@ -241,14 +242,23 @@ impl App {
             return encode_error(id, "layout_not_found", "layout target not found");
         };
 
-        let changed = self
-            .state
-            .workspaces
-            .get_mut(ws_idx)
-            .and_then(|ws| ws.tabs.get_mut(tab_idx))
-            .is_some_and(|tab| tab.layout.set_ratio_at(&params.path, params.ratio));
-        if !changed {
-            return encode_error(id, "split_not_found", "split path not found");
+        if dock_drag {
+            // The dock's border: its height changes, which resizes every tab.
+            if self.state.dock.set_ratio(params.ratio) {
+                self.state.dock.save_rows();
+                self.full_redraw_pending = true;
+                self.render_dirty.request_generic();
+            }
+        } else {
+            let changed = self
+                .state
+                .workspaces
+                .get_mut(ws_idx)
+                .and_then(|ws| ws.tabs.get_mut(tab_idx))
+                .is_some_and(|tab| tab.layout.set_ratio_at(&params.path, params.ratio));
+            if !changed {
+                return encode_error(id, "split_not_found", "split path not found");
+            }
         }
 
         self.schedule_session_save();

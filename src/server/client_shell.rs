@@ -283,6 +283,24 @@ pub(super) enum SurfaceRenderDeferred {
     Changed,
 }
 
+/// The dock's top border as a split the client can drag; the path marks it as the dock's
+/// (crate::dock), and its area is the whole surface so the drag ratio is the border's place in
+/// it.
+fn dock_border_split(
+    app: &crate::app::state::AppState,
+    area: Rect,
+) -> Option<protocol::PaneSurfaceSplit> {
+    let (_, dock) = app.dock.split(area);
+    let dock = dock?;
+    Some(protocol::PaneSurfaceSplit {
+        direction: protocol::PaneSurfaceSplitDirection::Vertical,
+        pos: dock.y,
+        area: area.into(),
+        hit_rect: Rect::new(dock.x, dock.y, dock.width, 1).into(),
+        path: crate::dock::DOCK_SPLIT_PATH.to_vec(),
+    })
+}
+
 pub(super) fn render_pane_surface(
     app: &mut app::App,
     target: Option<crate::ui::TabSurfaceTarget>,
@@ -435,6 +453,7 @@ pub(super) fn render_pane_surface(
                 path: split.path.clone(),
             })
         })
+        .chain(dock_border_split(&app.state, area))
         .collect();
     let popup = show_popup
         .then(|| render_popup_surface(app, area, resize_panes, cell_size))
