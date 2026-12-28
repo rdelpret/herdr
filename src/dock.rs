@@ -596,17 +596,26 @@ fn render_dock(buf: &mut Buffer, rect: Rect, data: &DockData, now: i64) {
 
     if wide {
         rule(buf, gpu_x - 1);
-        let inner = gpu_w.saturating_sub(1);
+        // One column of padding each side of the rule and the dock's edge.
+        let inner = gpu_w.saturating_sub(2);
         let lines = gpu_lines(snap, usize::from(inner));
         for (i, line) in lines.iter().take(usize::from(body.height)).enumerate() {
             put(buf, gpu_x + 1, body.y + i as u16, inner, line);
         }
-        let chart_rows = usize::from(body.height).saturating_sub(lines.len() + 1);
+        let chart_rows = usize::from(body.height).saturating_sub(lines.len() + 2);
         if chart_rows > 0 {
+            let label_y = body.bottom() - chart_rows as u16 - 1;
+            let window = span((usize::from(inner) * CHART_BUCKET_SECS) as i64);
+            put(
+                buf,
+                gpu_x + 1,
+                label_y,
+                inner,
+                &[(format!("gpu load · last {window}"), dim())],
+            );
             let rows = sparkline(&data.gpu_history, usize::from(inner), chart_rows);
-            let top = body.bottom() - rows.len() as u16;
             for (i, line) in rows.iter().enumerate() {
-                put(buf, gpu_x + 1, top + i as u16, inner, line);
+                put(buf, gpu_x + 1, label_y + 1 + i as u16, inner, line);
             }
         }
     }
@@ -702,19 +711,43 @@ fn gpu_lines(snap: &Snapshot, width: usize) -> Vec<Line> {
     vec![kv("gpu", gpu), kv("ram", ram)]
 }
 
-/// GPU load history as vertical bars, newest at the right, `height` rows tall.
+/// Seconds of GPU samples averaged into one column of the history chart.
+const CHART_BUCKET_SECS: usize = 5;
+
+/// GPU load history as vertical bars, `height` rows tall, newest at the right: each column is
+/// the mean of CHART_BUCKET_SECS one-second samples, and an idle column shows as a dim baseline
+/// rather than nothing.
 fn sparkline(history: &VecDeque<f32>, width: usize, height: usize) -> Vec<Line> {
     const BLOCKS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-    let shown: Vec<f32> = history.iter().rev().take(width).rev().copied().collect();
-    let pad = width.saturating_sub(shown.len());
+    let samples: Vec<f32> = history.iter().copied().collect();
+    // Buckets end at the newest sample, so the rightmost column is always the latest.
+    let mut buckets: Vec<f32> = samples
+        .rchunks(CHART_BUCKET_SECS)
+        .take(width)
+        .map(|chunk| chunk.iter().sum::<f32>() / chunk.len() as f32)
+        .collect();
+    buckets.reverse();
+    let pad = width.saturating_sub(buckets.len());
     (0..height)
         .map(|r| {
             let from_bottom = (height - 1 - r) as f32;
-            let mut line: Line = vec![(" ".repeat(pad), Style::default())];
-            for v in &shown {
+            let bottom = r == height - 1;
+            let mut line: Line = vec![(
+                if bottom {
+                    "·".repeat(pad)
+                } else {
+                    " ".repeat(pad)
+                },
+                fg(BORDER),
+            )];
+            for v in &buckets {
                 let eighths = (v / 100.0 * height as f32 * 8.0).round() - from_bottom * 8.0;
                 let idx = eighths.clamp(0.0, 8.0) as usize;
-                line.push((BLOCKS[idx].into(), fg(ACCENT)));
+                if idx == 0 && bottom {
+                    line.push(("▁".into(), fg(BORDER)));
+                } else {
+                    line.push((BLOCKS[idx].into(), fg(ACCENT)));
+                }
             }
             line
         })
@@ -1168,7 +1201,7 @@ mod tests {
             snapshot: Some(collect(open_windows())),
             ..DockData::default()
         };
-        data.gpu_history = (0..80).map(|i| ((i * 7) % 100) as f32).collect();
+        data.gpu_history = (0..90).map(|i| if i < 40 { 0.0 } else { ((i * 7) % 100) as f32 }).collect();
         let rect = Rect::new(0, 0, 200, 12);
         let mut buf = Buffer::empty(rect);
         render_dock(&mut buf, rect, &data, now_ms());
