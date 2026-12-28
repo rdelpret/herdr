@@ -1,6 +1,6 @@
 # rdelpret's herdr
 
-herdr (upstream: https://github.com/herdrdev/herdr, remote `upstream`) with local patches on
+herdr (upstream: https://github.com/herdrdev/herdr, remote `upstream`; this fork: https://github.com/rdelpret/herdr, remote `origin`) with local patches on
 branch `tab-colors`, based on a release tag. Installed in place of the Homebrew build.
 
 ## Patches
@@ -39,3 +39,5 @@ does), and detach (prefix+q) and run `herdr` to get the new client, which draws 
 
 Rebuild, test, install, hand off. Do not use `herdr update`: it installs the stock build.
 To go back to stock: `rm /opt/homebrew/bin/herdr && brew unpin herdr && brew link herdr`.
+
+After a rebase, `git push --force-with-lease origin tab-colors`.
