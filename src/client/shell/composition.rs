@@ -438,6 +438,20 @@ impl ClientShellState {
             };
             let pane_cursor = frame.cursor.clone();
             blit_pane_surface(&mut frame, &surface.frame, content);
+            // A slot's program leaves most cells on the terminal's default background; give
+            // them the panels' darker one, so a slot matches the sidebar.
+            let panel_bg = crate::protocol::color_to_u32(self.config.palette.sidebar_bg);
+            if panel_bg != 0 {
+                for y in content.y..content.bottom().min(frame.height) {
+                    for x in content.x..content.right().min(frame.width) {
+                        let cell = &mut frame.cells
+                            [usize::from(y) * usize::from(frame.width) + usize::from(x)];
+                        if cell.bg == 0 {
+                            cell.bg = panel_bg;
+                        }
+                    }
+                }
+            }
             if self.focused_slot != Some(slot) {
                 frame.cursor = pane_cursor;
             }
