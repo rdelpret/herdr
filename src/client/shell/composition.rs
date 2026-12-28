@@ -77,6 +77,7 @@ impl ClientShellState {
             reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             dragged_workspace_id: None,
             workspace_drop_indicator_row: None,
+            agent_drop_section: None,
         };
         if let Some(snapshot) = local_snapshot {
             render::render_sidebar(
@@ -233,6 +234,10 @@ impl ClientShellState {
                 reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
                 dragged_workspace_id,
                 workspace_drop_indicator_row,
+                agent_drop_section: match &self.chrome_drag {
+                    Some(ClientChromeDrag::AgentRow { target, .. }) => target.as_deref(),
+                    _ => None,
+                },
             },
         );
         self.hits.panes = surface

@@ -427,6 +427,10 @@ pub struct AgentsSidebarConfig {
     #[serde(default, deserialize_with = "deserialize_rows_by_agent")]
     pub rows_by_agent: BTreeMap<String, AgentSidebarRows>,
     pub row_gap: u16,
+    /// Section headers for the agent list, in order. Each agent goes under the section its
+    /// `section` metadata token names, and dragging an agent onto a section reports the
+    /// section as its `section_drop` token for the reporter to act on. Empty: one plain list.
+    pub sections: Vec<String>,
 }
 
 impl AgentsSidebarConfig {
@@ -451,6 +455,7 @@ impl Default for AgentsSidebarConfig {
             ],
             rows_by_agent: BTreeMap::new(),
             row_gap: DEFAULT_SIDEBAR_ROW_GAP,
+            sections: Vec::new(),
         }
     }
 }

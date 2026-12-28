@@ -15,6 +15,20 @@ pub(super) struct AgentRow {
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
+    /// The section the agent's `section` metadata token names (config `sections`).
+    pub(super) section: Option<String>,
+}
+
+/// The metadata token naming an agent's section, and the one a drop onto a section sets.
+pub(super) const SECTION_TOKEN: &str = "section";
+pub(super) const SECTION_DROP_TOKEN: &str = "section_drop";
+/// The source the client reports a drop under; reporters clear its token through it too.
+pub(super) const SECTION_DROP_SOURCE: &str = "custom:sidebar-drop";
+
+/// One entry of a sectioned agent list: a section's header or an agent under it.
+enum SectionItem {
+    Header { name: String, count: usize },
+    Agent(AgentRow),
 }
 
 pub(super) fn ordered_agent_pane_ids(
@@ -55,6 +69,7 @@ pub(super) fn render_agent_panel(
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     agent_scroll: &mut usize,
+    drop_section: Option<&str>,
     hits: &mut ShellHitMap,
 ) {
     if !render_agent_panel_header(
@@ -68,6 +83,10 @@ pub(super) fn render_agent_panel(
     }
 
     let rows = agent_rows(snapshot, config, None);
+    if !config.agents.sections.is_empty() {
+        render_sectioned_agent_list(buffer, area, rows, config, agent_scroll, drop_section, hits);
+        return;
+    }
     render_agent_list(
         buffer,
         area,
@@ -83,6 +102,98 @@ pub(super) fn render_agent_panel(
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
             render_agent_row(buffer, rect, row, config);
+        },
+    );
+}
+
+/// The agent list under the configured section headers, in their order, each agent under the
+/// section its token names and any without one after them. Every header shows even when its
+/// section is empty, so there is always somewhere to drop.
+fn render_sectioned_agent_list(
+    buffer: &mut Buffer,
+    area: Rect,
+    rows: Vec<AgentRow>,
+    config: &ClientShellConfig,
+    agent_scroll: &mut usize,
+    drop_section: Option<&str>,
+    hits: &mut ShellHitMap,
+) {
+    let sections = &config.agents.sections;
+    let mut grouped: Vec<Vec<AgentRow>> = sections.iter().map(|_| Vec::new()).collect();
+    let mut rest = Vec::new();
+    for row in rows {
+        match row
+            .section
+            .as_deref()
+            .and_then(|name| sections.iter().position(|section| section == name))
+        {
+            Some(index) => grouped[index].push(row),
+            None => rest.push(row),
+        }
+    }
+    let mut items = Vec::new();
+    for (name, group) in sections.iter().zip(grouped) {
+        items.push(SectionItem::Header {
+            name: name.clone(),
+            count: group.len(),
+        });
+        items.extend(group.into_iter().map(SectionItem::Agent));
+    }
+    items.extend(rest.into_iter().map(SectionItem::Agent));
+
+    hits.agent_sections.clear();
+    let palette = &config.palette;
+    render_agent_list(
+        buffer,
+        area,
+        &items,
+        None,
+        config,
+        agent_scroll,
+        hits,
+        |item| match item {
+            SectionItem::Header { .. } => 1,
+            SectionItem::Agent(row) => row.rows.len(),
+        },
+        |buffer, rect, item, hits| match item {
+            SectionItem::Header { name, count } => {
+                hits.agent_sections.push((rect, name.clone()));
+                let style = if drop_section == Some(name.as_str()) {
+                    Style::default()
+                        .fg(panel_contrast_fg(palette))
+                        .bg(palette.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                        .fg(palette.overlay0)
+                        .add_modifier(Modifier::BOLD)
+                };
+                let text = format!(" {name} · {count}");
+                let fill = " ".repeat((rect.width as usize).saturating_sub(display_width(&text)));
+                put_text(
+                    buffer,
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    &format!("{text}{fill}"),
+                    style,
+                );
+            }
+            SectionItem::Agent(row) => {
+                // A row widens its section's drop area down to itself.
+                if let Some(section) = row.section.as_deref() {
+                    if let Some((area, _)) = hits
+                        .agent_sections
+                        .iter_mut()
+                        .rev()
+                        .find(|(_, name)| name == section)
+                    {
+                        *area = area.union(rect);
+                    }
+                }
+                hits.agents.push((rect, row.pane_id.clone()));
+                render_agent_row(buffer, rect, row, config);
+            }
         },
     );
 }
@@ -315,6 +426,7 @@ pub(super) fn agent_row(
         status: agent.agent_status,
         focused: agent.focused,
         rows,
+        section: tokens.get(SECTION_TOKEN).cloned(),
     })
 }
 

@@ -450,6 +450,15 @@ impl ClientShellState {
         ((pointer + grab_offset - origin) as f32 / f32::from(length.max(1))).clamp(0.1, 0.9)
     }
 
+    /// The agent section under `point` in a sectioned agent list.
+    fn agent_drop_section_at(&self, point: (u16, u16)) -> Option<String> {
+        self.hits
+            .agent_sections
+            .iter()
+            .find(|(rect, _)| super::contains(*rect, point))
+            .map(|(_, name)| name.clone())
+    }
+
     fn tab_drop_index_at(&self, point: (u16, u16)) -> Option<usize> {
         let snapshot = self.snapshot.as_deref()?;
         let workspace_id = snapshot.focused_workspace_id.as_deref()?;
@@ -1192,6 +1201,16 @@ impl ClientShellState {
                     }
                     return;
                 }
+                Some(ClientChromeDrag::AgentRow { .. }) => {
+                    let section = self.agent_drop_section_at(point);
+                    if let Some(ClientChromeDrag::AgentRow { target, .. }) =
+                        self.chrome_drag.as_mut()
+                    {
+                        *target = section;
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 Some(ClientChromeDrag::Tab { .. }) => {
                     let insert_index = self.tab_drop_index_at(point);
                     if let Some(ClientChromeDrag::Tab {
@@ -1237,6 +1256,21 @@ impl ClientShellState {
                 }
                 return;
             }
+            if let Some(press) = self.agent_press.as_ref() {
+                let delta = mouse
+                    .column
+                    .abs_diff(press.start_column)
+                    .max(mouse.row.abs_diff(press.start_row));
+                if delta >= 1 {
+                    self.chrome_drag = Some(ClientChromeDrag::AgentRow {
+                        pane_id: press.pane_id.clone(),
+                        target: self.agent_drop_section_at(point),
+                    });
+                    self.agent_press = None;
+                    outcome.repaint = true;
+                }
+                return;
+            }
             if let Some(press) = self.tab_press.as_ref() {
                 let delta = mouse
                     .column
@@ -1259,7 +1293,39 @@ impl ClientShellState {
             if let Some(drag) = self.chrome_drag.take() {
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.agent_press = None;
                 match drag {
+                    ClientChromeDrag::AgentRow { pane_id, .. } => {
+                        if let Some(section) = self.agent_drop_section_at(point) {
+                            self.push_endpoint_method(
+                                crate::api::schema::Method::PaneReportMetadata(
+                                    crate::api::schema::PaneReportMetadataParams {
+                                        pane_id,
+                                        source: super::agent_sidebar::SECTION_DROP_SOURCE
+                                            .to_string(),
+                                        agent: None,
+                                        applies_to_source: None,
+                                        title: None,
+                                        display_agent: None,
+                                        state_labels: Default::default(),
+                                        tokens: [(
+                                            super::agent_sidebar::SECTION_DROP_TOKEN.to_string(),
+                                            Some(section),
+                                        )]
+                                        .into_iter()
+                                        .collect(),
+                                        clear_title: false,
+                                        clear_display_agent: false,
+                                        clear_state_labels: false,
+                                        seq: None,
+                                        ttl_ms: None,
+                                    },
+                                ),
+                                outcome,
+                            );
+                        }
+                        outcome.repaint = true;
+                    }
                     ClientChromeDrag::Tab {
                         tab_id,
                         workspace_id,
@@ -1371,6 +1437,9 @@ impl ClientShellState {
             }
             if let Some(press) = self.workspace_press.take() {
                 self.finish_endpoint_workspace_press(press, outcome);
+                return;
+            }
+            if self.agent_press.take().is_some() {
                 return;
             }
             if let Some(press) = self.tab_press.take() {
@@ -1939,6 +2008,7 @@ impl ClientShellState {
                 let previous_pane_click = self.last_pane_click.take();
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.agent_press = None;
                 self.chrome_drag = None;
                 // The toggle is painted over the agent scrollbar's last cell.
                 if super::contains(self.hits.sidebar_toggle, point) {
@@ -2151,6 +2221,14 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(_, pane_id)| pane_id.clone());
                 if let Some(pane_id) = agent_pane_id {
+                    // In a sectioned list the row can also be dragged onto another section.
+                    if !self.config.agents.sections.is_empty() {
+                        self.agent_press = Some(ClientAgentPress {
+                            pane_id: pane_id.clone(),
+                            start_column: mouse.column,
+                            start_row: mouse.row,
+                        });
+                    }
                     self.push_endpoint_method(
                         crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
                             pane_id,

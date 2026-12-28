@@ -248,6 +248,8 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) reveal_navigation_workspace: &'a mut bool,
     pub(super) dragged_workspace_id: Option<&'a str>,
     pub(super) workspace_drop_indicator_row: Option<u16>,
+    /// The agent section an agent is being dragged over.
+    pub(super) agent_drop_section: Option<&'a str>,
 }
 
 pub(super) fn render_shell(
