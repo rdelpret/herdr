@@ -162,10 +162,13 @@ impl Dock {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         render_dock(buf, rect, &data, now_ms());
+        // Fill only what has no background of its own, so the title badge keeps its color.
         if let Some(bg) = self.bg {
             for y in rect.y..rect.bottom() {
                 for x in rect.x..rect.right() {
-                    buf[(x, y)].set_bg(bg);
+                    if buf[(x, y)].bg == Color::Reset {
+                        buf[(x, y)].set_bg(bg);
+                    }
                 }
             }
         }
