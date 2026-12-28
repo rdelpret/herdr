@@ -294,9 +294,10 @@ fn dock_border_split(
     let dock = dock?;
     Some(protocol::PaneSurfaceSplit {
         direction: protocol::PaneSurfaceSplitDirection::Vertical,
-        pos: dock.y,
+        pos: dock.y + crate::dock::GAP_ROWS,
         area: area.into(),
-        hit_rect: Rect::new(dock.x, dock.y, dock.width, 1).into(),
+        // The gap and the border both grab, so the handle is easy to hit.
+        hit_rect: Rect::new(dock.x, dock.y, dock.width, crate::dock::GAP_ROWS + 1).into(),
         path: crate::dock::DOCK_SPLIT_PATH.to_vec(),
     })
 }

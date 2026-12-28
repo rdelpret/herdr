@@ -24,7 +24,10 @@ use unicode_width::UnicodeWidthStr;
 
 /// Rows the dock starts with, its border included.
 pub(crate) const DEFAULT_ROWS: u16 = 12;
-const MIN_ROWS: u16 = 4;
+const MIN_ROWS: u16 = 5;
+/// Blank rows between the panes above and the dock's border, so a pane's last line (an
+/// agent's status bar) does not sit against it.
+pub(crate) const GAP_ROWS: u16 = 1;
 /// Rows always left to the tabs above the dock.
 const MIN_TAB_ROWS: u16 = 6;
 /// The split path the dock's border is reported under. Layout paths are a split tree's depth
@@ -95,7 +98,8 @@ impl Dock {
         if height == 0 || !ratio.is_finite() {
             return false;
         }
-        let rows = ((1.0 - ratio) * f32::from(height)).round() as u16;
+        // The border sits GAP_ROWS below the dock's top.
+        let rows = ((1.0 - ratio) * f32::from(height)).round() as u16 + GAP_ROWS;
         let rows = rows.clamp(MIN_ROWS, height.saturating_sub(MIN_TAB_ROWS).max(MIN_ROWS));
         let changed = rows != self.rows;
         self.rows = rows;
@@ -518,7 +522,7 @@ fn put(buf: &mut Buffer, x: u16, y: u16, width: u16, spans: &[(String, Style)]) 
 }
 
 fn render_dock(buf: &mut Buffer, rect: Rect, data: &DockData, now: i64) {
-    if rect.width < 20 || rect.height < 2 {
+    if rect.width < 20 || rect.height < GAP_ROWS + 2 {
         return;
     }
     for y in rect.y..rect.bottom() {
@@ -545,9 +549,10 @@ fn render_dock(buf: &mut Buffer, rect: Rect, data: &DockData, now: i64) {
         "─".repeat(usize::from(rect.width).saturating_sub(used)),
         fg(BORDER),
     ));
-    put(buf, rect.x, rect.y, rect.width, &border);
+    let border_y = rect.y + GAP_ROWS;
+    put(buf, rect.x, border_y, rect.width, &border);
 
-    let body = Rect::new(rect.x, rect.y + 1, rect.width, rect.height - 1);
+    let body = Rect::new(rect.x, border_y + 1, rect.width, rect.height - GAP_ROWS - 1);
     let Some(snap) = data.snapshot.as_ref() else {
         put(
             buf,
@@ -815,17 +820,13 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
         let state: Line = if !t.done() && t.first() == 0 {
             vec![
                 ("● reading the prompt".into(), fg(YELLOW)),
-                (format!(" {} so far", ms(now - t.created())), dim()),
+                (format!(" {}", ms(now - t.created())), dim()),
             ]
         } else if !t.done() {
             vec![
                 ("● generating".into(), fg(GREEN)),
                 (
-                    format!(
-                        " {} so far, first token after {}",
-                        ms(now - t.first()),
-                        ms(t.ttft_ms())
-                    ),
+                    format!(" {} · 1st token {}", ms(now - t.first()), ms(t.ttft_ms())),
                     dim(),
                 ),
             ]
@@ -838,9 +839,11 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
                 ),
             ]
         };
+        // The session's name gives way to its state when the column is narrow.
+        let room = width.saturating_sub(1 + 2 + line_width(&state));
         let mut head: Line = vec![
             (
-                t.place().to_string(),
+                truncate(t.place(), room.max(8)),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             ("  ".into(), Style::default()),
@@ -854,7 +857,7 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
             if limit > 0 && f.context() > 0 {
                 let frac = f.context() as f64 / limit as f64;
                 detail.push(("  context ".into(), dim()));
-                detail.extend(bar(frac, width.saturating_sub(40).clamp(6, 30)));
+                detail.extend(bar(frac, width.saturating_sub(60).clamp(6, 20)));
                 detail.push((
                     format!(
                         " {} / {} ({:.0}%)",
@@ -869,12 +872,23 @@ fn now_lines(snap: &Snapshot, now: i64, width: usize) -> Vec<Line> {
                 detail.push((format!("  context {} tokens", compact(f.context())), dim()));
             }
         }
-        if let Some(note) = health(snap, t, *open, now, working) {
+        let note = health(snap, t, *open, now, working);
+        // The note goes beside the context when it fits, on its own line when it does not.
+        let beside = note.as_ref().is_some_and(|(text, _)| {
+            line_width(&detail) + 2 + text.width() < width.saturating_sub(1)
+        });
+        if let (Some(note), true) = (note.clone(), beside) {
             detail.push(("  ".into(), Style::default()));
             detail.push(note);
         }
         if !detail.is_empty() {
             out.push(detail);
+        }
+        if let (Some((text, style)), false) = (note, beside) {
+            out.push(vec![(
+                format!("  {}", truncate(&text, width.saturating_sub(3))),
+                style,
+            )]);
         }
     }
     out
@@ -1047,6 +1061,10 @@ fn parse_rfc3339(s: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
+fn line_width(line: &Line) -> usize {
+    line.iter().map(|(text, _)| text.width()).sum()
+}
+
 fn kv(key: &str, mut value: Line) -> Line {
     let mut line: Line = vec![(format!("{key:<8} "), dim())];
     line.append(&mut value);
@@ -1158,7 +1176,7 @@ mod tests {
         let mut dock = Dock::new(true);
         dock.split(Rect::new(0, 0, 100, 40));
         assert!(dock.set_ratio(0.5));
-        assert_eq!(dock.rows, 20);
+        assert_eq!(dock.rows, 20 + GAP_ROWS);
         assert!(dock.set_ratio(0.9)); // the client's lowest border: the smallest dock
         assert_eq!(dock.rows, MIN_ROWS);
         assert!(!dock.set_ratio(f32::NAN));
@@ -1201,8 +1219,10 @@ mod tests {
             snapshot: Some(collect(open_windows())),
             ..DockData::default()
         };
-        data.gpu_history = (0..90).map(|i| if i < 40 { 0.0 } else { ((i * 7) % 100) as f32 }).collect();
-        let rect = Rect::new(0, 0, 200, 12);
+        data.gpu_history = (0..90)
+            .map(|i| if i < 40 { 0.0 } else { ((i * 7) % 100) as f32 })
+            .collect();
+        let rect = Rect::new(0, 0, 200, 8);
         let mut buf = Buffer::empty(rect);
         render_dock(&mut buf, rect, &data, now_ms());
         for y in 0..rect.height {
